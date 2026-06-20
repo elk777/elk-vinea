@@ -17,5 +17,9 @@
     "@elk/agent-core": "workspace:*",
     "@elk/shared-schema": "workspace:*",
     "@elk/webcontainer-runtime": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.3.5"
   }
 }
