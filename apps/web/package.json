@@ -11,12 +11,14 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
-    "nuxt": "^4.4.8",
-    "vue": "^3.5.35",
-    "vue-router": "^5.1.0",
     "@elk/agent-core": "workspace:*",
     "@elk/shared-schema": "workspace:*",
-    "@elk/webcontainer-runtime": "workspace:*"
+    "@elk/webcontainer-runtime": "workspace:*",
+    "@nuxt/ui": "^4",
+    "@nuxtjs/supabase": "~1.5",
+    "nuxt": "^4.4.8",
+    "vue": "^3.5.35",
+    "vue-router": "^5.1.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

@@ -2,6 +2,15 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
+  modules: ['@nuxtjs/supabase', '@nuxt/ui'],
+  supabase: {
+    redirectOptions: { login: '/login', callback: '/confirm', exclude: ['/'] },
+  },
+  runtimeConfig: {
+    public: {
+      turnstileSiteKey: '',
+    },
+  },
   nitro: {
     routeRules: {
       '/**': {
