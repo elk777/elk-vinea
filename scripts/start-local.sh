@@ -150,6 +150,11 @@ if [ -z "$(get_env_value "$WEB_ENV" "MASTER_ENCRYPTION_KEY")" ]; then
   log "已生成 MASTER_ENCRYPTION_KEY"
 fi
 
+if supabase status >/dev/null 2>&1; then
+  log "重启 Supabase 以应用本地配置"
+  supabase stop
+fi
+
 log "启动 Supabase"
 supabase start
 
@@ -172,9 +177,8 @@ else
   log "已同步 Supabase URL / anon key / service role key 到 apps/web/.env"
 fi
 
-if [ -z "$(get_env_value "$WEB_ENV" "NUXT_PUBLIC_TURNSTILE_SITE_KEY")" ]; then
-  set_env_value "$WEB_ENV" "NUXT_PUBLIC_TURNSTILE_SITE_KEY" "1x00000000000000000000AA"
-fi
+set_env_value "$WEB_ENV" "NUXT_PUBLIC_TURNSTILE_SITE_KEY" ""
+log "本地验证码已关闭（生产环境再配置 Turnstile）"
 
 log "启动 Nuxt： http://localhost:3000"
 exec pnpm --filter @elk/web dev
