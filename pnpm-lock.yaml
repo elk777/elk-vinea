@@ -21,13 +21,22 @@ importers:
         version: link:../../packages/webcontainer-runtime
       '@nuxt/ui':
         specifier: ^4
-        version: 4.9.0(936e5c5df9b7548bd06a809d130775ba)
+        version: 4.9.0(iew5wkqijzsvtymi2lpz26ipaa)
       '@nuxtjs/supabase':
         specifier: ~1.5
         version: 1.5.3
       '@pinia/nuxt':
         specifier: ^0.11.3
         version: 0.11.3(magicast@0.5.3)(pinia@3.0.4(typescript@6.0.3)(vue@3.5.38(typescript@6.0.3)))
+      '@webcontainer/api':
+        specifier: ^1.6.4
+        version: 1.6.4
+      '@xterm/addon-fit':
+        specifier: ^0.11.0
+        version: 0.11.0
+      '@xterm/xterm':
+        specifier: ^6.0.0
+        version: 6.0.0
       monaco-editor:
         specifier: ^0.55.1
         version: 0.55.1
@@ -82,7 +91,15 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(lightningcss@1.32.0)(terser@5.48.0)
 
-  packages/webcontainer-runtime: {}
+  packages/webcontainer-runtime:
+    dependencies:
+      '@webcontainer/api':
+        specifier: ^1.6.4
+        version: 1.6.4
+    devDependencies:
+      vitest:
+        specifier: ^4.1.9
+        version: 4.1.9(vite@7.3.5(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.48.0)(yaml@2.9.0))
 
 packages:
 
@@ -2389,6 +2406,15 @@ packages:
     resolution: {integrity: sha512-bZpge9eSXwa4ToSiqJ7j6KRwhAsneMFoSz3LMWKQDkqimm3D/tbFlrklrs/IOqC8tEcYmXQZJ6N0UrjhBirVCg==}
     peerDependencies:
       vue: ^3.5.0
+
+  '@webcontainer/api@1.6.4':
+    resolution: {integrity: sha512-r9sHCXg1FcC1AMgppGwAc0vYWaQhqvg282cnsuPbJEzYnWifAdCVvg+8ngJUEHyHcomhJJp+/zuytite4ITHLw==}
+
+  '@xterm/addon-fit@0.11.0':
+    resolution: {integrity: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==}
+
+  '@xterm/xterm@6.0.0':
+    resolution: {integrity: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==}
 
   abbrev@2.0.0:
     resolution: {integrity: sha512-6/mh1E2u2YgEsCHdY0Yx5oW+61gZU+1vXaoiHHrpKeuRNNgFvS+/jrwHiQhB5apAf5oB7UB7E19ol2R2LKH8hQ==}
@@ -5954,7 +5980,7 @@ snapshots:
       - typescript
       - vite
 
-  '@nuxt/ui@4.9.0(936e5c5df9b7548bd06a809d130775ba)':
+  '@nuxt/ui@4.9.0(iew5wkqijzsvtymi2lpz26ipaa)':
     dependencies:
       '@floating-ui/dom': 1.7.6
       '@iconify/vue': 5.0.1(vue@3.5.38(typescript@6.0.3))
@@ -7273,6 +7299,12 @@ snapshots:
   '@vueuse/shared@14.3.0(vue@3.5.38(typescript@6.0.3))':
     dependencies:
       vue: 3.5.38(typescript@6.0.3)
+
+  '@webcontainer/api@1.6.4': {}
+
+  '@xterm/addon-fit@0.11.0': {}
+
+  '@xterm/xterm@6.0.0': {}
 
   abbrev@2.0.0: {}
 

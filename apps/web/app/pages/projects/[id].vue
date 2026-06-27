@@ -1,14 +1,37 @@
 <script setup lang="ts">
 import type { Project } from '@elk/shared-schema'
+import type { FileSystemTree } from '@elk/webcontainer-runtime'
 
 const route = useRoute()
 const store = useWorkspaceStore()
+const { loadProject, startPreview } = useWebContainer()
 const projectId = computed(() => String(route.params.id))
 const { data } = await useAsyncData(
   () => `project-${projectId.value}`,
   () => $fetch<Project>(`/api/projects/${projectId.value}`),
 )
 const projectName = computed(() => data.value?.name ?? '工作台')
+const bootError = shallowRef<string | null>(null)
+
+const SMOKE_TREE: FileSystemTree = {
+  'package.json': {
+    file: {
+      contents: JSON.stringify({
+        name: 'elk-smoke',
+        type: 'module',
+        scripts: { dev: 'node server.mjs' },
+      }, null, 2),
+    },
+  },
+  'server.mjs': {
+    file: {
+      contents: [
+        "import http from 'node:http'",
+        "http.createServer((_, res) => res.end('<h1>WebContainer OK</h1>')).listen(3000)",
+      ].join('\n'),
+    },
+  },
+}
 
 watch(
   data,
@@ -17,6 +40,15 @@ watch(
   },
   { immediate: true },
 )
+
+onMounted(async () => {
+  try {
+    await loadProject(SMOKE_TREE, [])
+    await startPreview('npm run dev')
+  } catch (error) {
+    bootError.value = error instanceof Error ? error.message : String(error)
+  }
+})
 </script>
 
 <template>
@@ -36,6 +68,9 @@ watch(
       <div class="flex items-center gap-2">
         <UBadge color="warning" variant="soft" class="elk-mono">
           shell
+        </UBadge>
+        <UBadge v-if="bootError" color="error" variant="soft" class="elk-mono">
+          boot error
         </UBadge>
         <UBadge color="neutral" variant="soft" class="elk-mono">
           v{{ data?.current_version ?? 0 }}

@@ -1,12 +1,6 @@
 import { defineStore } from 'pinia'
 import type { Project } from '@elk/shared-schema'
-
-export interface FileNode {
-  name: string
-  path: string
-  type: 'file' | 'dir'
-  children?: FileNode[]
-}
+import type { FileNode } from '@elk/webcontainer-runtime'
 
 interface WorkspaceState {
   project: Project | null

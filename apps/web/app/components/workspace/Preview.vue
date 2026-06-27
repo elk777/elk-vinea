@@ -1,7 +1,7 @@
 <script setup lang="ts">
 type PreviewDevice = 'desktop' | 'tablet' | 'mobile'
 
-const previewSrc = shallowRef('')
+const { previewUrl: previewSrc } = useWebContainer()
 const device = shallowRef<PreviewDevice>('desktop')
 const iframeKey = shallowRef(0)
 const widths = {

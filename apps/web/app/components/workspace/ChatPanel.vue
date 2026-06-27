@@ -55,6 +55,12 @@ function onSend(): void {
         </div>
       </div>
 
+      <WorkspaceTerminalCard
+        v-if="false"
+        title="npm install"
+        status="running"
+      />
+
       <div v-else class="flex h-full items-center justify-center px-6 text-center text-sm text-[#64727f]">
         <div>
           <p class="elk-mono text-xs uppercase text-[#0f766e]">

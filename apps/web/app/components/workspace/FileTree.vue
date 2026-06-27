@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FileNode } from '~/stores/workspace'
+import type { FileNode } from '@elk/webcontainer-runtime'
 
 interface VisibleFileNode {
   node: FileNode
@@ -7,6 +7,7 @@ interface VisibleFileNode {
 }
 
 const store = useWorkspaceStore()
+const { readFile } = useWebContainer()
 const MonacoEditor = defineAsyncComponent({
   loader: () => import('monaco-editor-vue3').then((module) => module.CodeEditor),
   delay: 200,
@@ -29,13 +30,42 @@ function flattenFileNodes(nodes: FileNode[], depth = 0): VisibleFileNode[] {
 }
 
 const visibleNodes = computed(() => flattenFileNodes(store.fileTree))
+const selectedLanguage = computed(() => {
+  const path = store.selectedPath ?? ''
+  if (path.endsWith('.vue')) return 'vue'
+  if (path.endsWith('.json')) return 'json'
+  if (path.endsWith('.css')) return 'css'
+  if (path.endsWith('.md')) return 'markdown'
+  if (path.endsWith('.mjs') || path.endsWith('.js')) return 'javascript'
+  return 'typescript'
+})
+
+async function onSelect(node: FileNode): Promise<void> {
+  if (node.type !== 'file') return
+  store.selectFile(node.path)
+}
 
 watch(
   () => store.selectedPath,
-  (path) => {
-    code.value = path
-      ? `// ${path}\n// 文件内容将在后续同步任务接入`
-      : '// 选择文件查看内容'
+  async (path, _previousPath, onCleanup) => {
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+
+    if (!path) {
+      code.value = '// 选择文件查看内容'
+      return
+    }
+
+    try {
+      const content = await readFile(path)
+      if (!cancelled) code.value = content
+    } catch (error) {
+      if (!cancelled) {
+        code.value = `// 读取失败: ${error instanceof Error ? error.message : String(error)}`
+      }
+    }
   },
   { immediate: true },
 )
@@ -58,7 +88,7 @@ watch(
             class="flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-[#c7d2d7] hover:bg-white/10"
             :class="{ 'bg-[#f2b84b]/15 font-medium text-[#f8d994]': store.selectedPath === item.node.path }"
             :style="{ paddingLeft: `${8 + item.depth * 16}px` }"
-            @click="store.selectFile(item.node.path)"
+            @click="onSelect(item.node)"
           >
             <UIcon
               :name="item.node.type === 'dir' ? 'i-lucide-folder' : 'i-lucide-file-code'"
@@ -80,7 +110,7 @@ watch(
           v-model:value="code"
           width="100%"
           height="100%"
-          language="typescript"
+          :language="selectedLanguage"
           theme="vs-dark"
           :options="editorOptions"
         />
