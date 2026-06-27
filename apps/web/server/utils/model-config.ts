@@ -1,23 +1,83 @@
 import type { ProviderConfig } from '@elk/agent-core'
+import type { Provider } from '@elk/shared-schema'
+import { decryptSecret } from './crypto'
 
-// DEV STUB: 07 BYOK 计划会用 DB 解密实现替换函数 body，调用签名保持不变。
+interface SupabaseError {
+  message: string
+}
+
+interface ModelConfigRow {
+  provider: Provider
+  base_url: string | null
+  default_model: string
+  api_key_ciphertext: string
+  user_id: string
+}
+
+interface ModelConfigSelectFilters {
+  eq(column: 'id' | 'user_id', value: string): ModelConfigSelectFilters
+  single(): Promise<{ data: unknown; error: SupabaseError | null }>
+}
+
+interface ModelConfigTable {
+  select(columns: string): ModelConfigSelectFilters
+}
+
+interface ModelConfigClient {
+  from(table: 'user_model_configs'): ModelConfigTable
+}
+
+function isModelConfigRow(value: unknown): value is ModelConfigRow {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<ModelConfigRow>
+  return (
+    (row.provider === 'openai'
+      || row.provider === 'anthropic'
+      || row.provider === 'openai-compatible')
+    && typeof row.default_model === 'string'
+    && typeof row.api_key_ciphertext === 'string'
+    && typeof row.user_id === 'string'
+    && (row.base_url == null || typeof row.base_url === 'string')
+  )
+}
+
 export async function loadAndDecryptModelConfig(
-  _client: unknown,
-  _userId: string,
-  _modelConfigId: string,
+  client: unknown,
+  userId: string,
+  modelConfigId: string,
 ): Promise<ProviderConfig> {
-  const config = useRuntimeConfig()
-  const apiKey = String(config.modelStubApiKey || process.env.MODEL_STUB_API_KEY || '')
-  const model = String(config.modelStubModel || process.env.MODEL_STUB_MODEL || 'gpt-5-mini')
-  const baseUrl = String(config.modelStubBaseUrl || process.env.MODEL_STUB_BASE_URL || '')
+  const configsTable = (client as ModelConfigClient)
+    .from('user_model_configs')
+  const { data, error } = await configsTable
+    .select('provider,base_url,default_model,api_key_ciphertext,user_id')
+    .eq('id', modelConfigId)
+    .eq('user_id', userId)
+    .single()
 
-  if (!apiKey) {
-    throw createError({
-      statusCode: 500,
-      statusMessage: 'MODEL_STUB_API_KEY 未配置（dev stub）',
-    })
+  if (error || !isModelConfigRow(data)) {
+    throw createError({ statusCode: 404, statusMessage: '模型配置不存在' })
   }
 
-  if (baseUrl) return { kind: 'openai-compatible', apiKey, baseUrl, model }
-  return { kind: 'openai', apiKey, model }
+  const masterKey = useRuntimeConfig().masterEncryptionKey
+  if (!masterKey) {
+    throw createError({ statusCode: 500, statusMessage: 'MASTER_ENCRYPTION_KEY 未配置' })
+  }
+
+  const apiKey = decryptSecret(data.api_key_ciphertext, masterKey)
+  switch (data.provider) {
+    case 'openai':
+      return { kind: 'openai', apiKey, model: data.default_model }
+    case 'anthropic':
+      return { kind: 'anthropic', apiKey, model: data.default_model }
+    case 'openai-compatible':
+      if (!data.base_url) {
+        throw createError({ statusCode: 500, statusMessage: 'openai-compatible 缺少 base_url' })
+      }
+      return {
+        kind: 'openai-compatible',
+        apiKey,
+        baseUrl: data.base_url,
+        model: data.default_model,
+      }
+  }
 }

@@ -9,6 +9,7 @@ interface WorkspaceState {
   sessionId: string | null
   expiresAt: string | null
   heldByOther: { lastActivityAt: string; expiresAt: string } | null
+  defaultModelConfigId: string | null
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -19,6 +20,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     sessionId: null,
     expiresAt: null,
     heldByOther: null,
+    defaultModelConfigId: null,
   }),
   actions: {
     setProject(project: Project) {
@@ -39,6 +41,9 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
     setHeldByOther(heldByOther: { lastActivityAt: string; expiresAt: string } | null) {
       this.heldByOther = heldByOther
+    },
+    setDefaultModelConfigId(id: string | null) {
+      this.defaultModelConfigId = id
     },
   },
 })

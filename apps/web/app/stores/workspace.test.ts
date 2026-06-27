@@ -33,4 +33,12 @@ describe('workspace store', () => {
     store.setSession(null)
     expect(store.sessionId).toBeNull()
   })
+
+  it('setDefaultModelConfigId 写入默认配置 id', () => {
+    const store = useWorkspaceStore()
+
+    store.setDefaultModelConfigId('cfg-1')
+
+    expect(store.defaultModelConfigId).toBe('cfg-1')
+  })
 })

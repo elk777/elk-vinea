@@ -6,11 +6,13 @@ const store = useWorkspaceStore()
 const projectId = computed(() => store.project?.id ?? '')
 const agentA = useAgent()
 const agentB = useAgentTools(projectId)
+const modelConfigs = useModelConfigs()
 const { draft, load: loadDraft, clear: clearDraft } = useDraft(() => store.project?.id)
 const projectName = computed(() => store.project?.name ?? '工作台')
-const PLACEHOLDER_MODEL_CONFIG_ID = '00000000-0000-0000-0000-000000000000'
 const lastMode = shallowRef<'A' | 'B'>('A')
 const busy = computed(() => agentA.isStreaming.value || agentB.status.value === 'running')
+const modelConfigLoading = shallowRef(false)
+const modelConfigNotice = shallowRef('')
 const hasMessages = computed(() => {
   if (lastMode.value === 'A') {
     return agentA.messages.value.length > 0 || agentA.shellCards.value.length > 0
@@ -68,6 +70,20 @@ function toolStatus(invocation: ToolInvocationLike): 'running' | 'success' | 'er
   return 'success'
 }
 
+async function loadDefaultModelConfigId(): Promise<void> {
+  if (store.defaultModelConfigId) return
+  modelConfigLoading.value = true
+  try {
+    const response = await modelConfigs.list()
+    const defaultConfig = response.configs.find((config) => config.is_default)
+    store.setDefaultModelConfigId(defaultConfig?.id ?? response.configs[0]?.id ?? null)
+  } catch {
+    modelConfigNotice.value = '请先在设置页配置模型'
+  } finally {
+    modelConfigLoading.value = false
+  }
+}
+
 watch(
   () => store.project?.id,
   () => {
@@ -76,12 +92,22 @@ watch(
   { immediate: true },
 )
 
+onMounted(() => {
+  void loadDefaultModelConfigId()
+})
+
 async function onSend(): Promise<void> {
   const text = draft.value.trim()
   if (!text || busy.value || !store.project) return
+  const modelConfigId = store.defaultModelConfigId
+  if (!modelConfigId) {
+    modelConfigNotice.value = '请先在设置页配置模型'
+    return
+  }
 
   const project = store.project
   await clearDraft()
+  modelConfigNotice.value = ''
   const mode = decideMode({
     currentVersion: project.current_version,
     userMessage: text,
@@ -92,18 +118,23 @@ async function onSend(): Promise<void> {
       projectId: project.id,
       mode,
       userMessage: text,
-      modelConfigId: PLACEHOLDER_MODEL_CONFIG_ID,
+      modelConfigId,
     })
     return
   }
 
-  await agentB.sendToolMode(text, PLACEHOLDER_MODEL_CONFIG_ID)
+  await agentB.sendToolMode(text, modelConfigId)
 }
 
 async function onFeedError(payload: { toolName: string; summary: string }): Promise<void> {
   if (busy.value) return
+  const modelConfigId = store.defaultModelConfigId
+  if (!modelConfigId) {
+    modelConfigNotice.value = '请先在设置页配置模型'
+    return
+  }
   lastMode.value = 'B'
-  await agentB.sendToolMode(payload.summary, PLACEHOLDER_MODEL_CONFIG_ID)
+  await agentB.sendToolMode(payload.summary, modelConfigId)
 }
 
 const shellStatusClass = computed(() => ({
@@ -202,6 +233,18 @@ const shellStatusClass = computed(() => ({
     </div>
 
     <footer class="border-t border-[#c9d3d3] bg-white/90 p-3">
+      <p
+        v-if="(!store.defaultModelConfigId && !modelConfigLoading) || modelConfigNotice"
+        class="mb-2 text-xs text-[#b45309]"
+      >
+        {{ modelConfigNotice || '请先在设置页配置模型' }}
+        <NuxtLink
+          to="/settings"
+          class="font-medium text-[#0f766e] underline underline-offset-2"
+        >
+          去设置
+        </NuxtLink>
+      </p>
       <div
         v-if="lastMode === 'B' && busy"
         class="mb-2 flex items-center gap-2"
@@ -237,6 +280,7 @@ const shellStatusClass = computed(() => ({
           icon="i-lucide-send"
           class="h-10"
           :loading="busy"
+          :disabled="!store.defaultModelConfigId || modelConfigLoading"
           @click="onSend"
         >
           发送
