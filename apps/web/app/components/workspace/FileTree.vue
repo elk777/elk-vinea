@@ -42,11 +42,12 @@ watch(
 </script>
 
 <template>
-  <aside class="flex h-full min-w-0 flex-col bg-gray-50">
-    <header class="flex h-12 items-center border-b border-gray-200 px-3">
-      <h2 class="truncate text-sm font-semibold text-gray-800">
+  <aside class="flex h-full min-w-0 flex-col border-r border-white/10 bg-[#17212b] text-white">
+    <header class="flex h-12 items-center justify-between border-b border-white/10 px-3">
+      <h2 class="truncate text-sm font-semibold">
         文件
       </h2>
+      <span class="elk-mono text-[11px] uppercase text-[#8fa3aa]">tree</span>
     </header>
 
     <div class="min-h-0 flex-1 overflow-auto p-2 text-sm">
@@ -54,27 +55,27 @@ watch(
         <li v-for="item in visibleNodes" :key="item.node.path">
           <button
             type="button"
-            class="flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-gray-700 hover:bg-white"
-            :class="{ 'bg-white font-medium text-primary-700 shadow-sm': store.selectedPath === item.node.path }"
+            class="flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-[#c7d2d7] hover:bg-white/10"
+            :class="{ 'bg-[#f2b84b]/15 font-medium text-[#f8d994]': store.selectedPath === item.node.path }"
             :style="{ paddingLeft: `${8 + item.depth * 16}px` }"
             @click="store.selectFile(item.node.path)"
           >
             <UIcon
               :name="item.node.type === 'dir' ? 'i-lucide-folder' : 'i-lucide-file-code'"
-              class="size-4 shrink-0 text-gray-400"
+              class="size-4 shrink-0 text-[#8fa3aa]"
             />
             <span class="truncate">{{ item.node.name }}</span>
           </button>
         </li>
       </ul>
 
-      <div v-else class="flex h-full items-center justify-center text-sm text-gray-400">
+      <div v-else class="flex h-full items-center justify-center text-sm text-[#8fa3aa]">
         暂无文件
       </div>
     </div>
 
     <ClientOnly>
-      <div class="h-72 min-h-0 border-t border-gray-200">
+      <div class="h-72 min-h-0 border-t border-white/10">
         <MonacoEditor
           v-model:value="code"
           width="100%"
@@ -85,7 +86,7 @@ watch(
         />
       </div>
       <template #fallback>
-        <div class="flex h-72 items-center justify-center border-t border-gray-200 text-sm text-gray-400">
+        <div class="flex h-72 items-center justify-center border-t border-white/10 text-sm text-[#8fa3aa]">
           编辑器加载中...
         </div>
       </template>

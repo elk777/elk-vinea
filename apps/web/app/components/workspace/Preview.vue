@@ -36,8 +36,8 @@ function openNewTab(): void {
 </script>
 
 <template>
-  <section class="flex h-full min-w-0 flex-col bg-gray-50">
-    <header class="flex h-12 items-center gap-2 border-b border-gray-200 bg-white px-3">
+  <section class="flex h-full min-w-0 flex-col bg-[#e8eeee]">
+    <header class="flex h-12 items-center gap-2 border-b border-[#c9d3d3] bg-white/90 px-3">
       <UButtonGroup size="xs">
         <UButton
           v-for="item in devices"
@@ -83,15 +83,22 @@ function openNewTab(): void {
           :key="iframeKey"
           :src="previewSrc"
           title="项目预览"
-          class="h-full border-0 bg-white shadow-sm"
+          class="h-full rounded-md border border-[#c9d3d3] bg-white shadow-sm"
           :style="{ width: currentWidth }"
         />
 
         <div
           v-else
-          class="flex h-full w-full items-center justify-center rounded-lg border border-dashed border-gray-300 bg-white text-sm text-gray-400"
+          class="flex h-full w-full items-center justify-center rounded-lg border border-dashed border-[#aebbbb] bg-white/80 px-6 text-center text-sm text-[#64727f]"
         >
-          预览将在 dev server 启动后显示
+          <div>
+            <p class="elk-mono text-xs uppercase text-[#0f766e]">
+              preview standby
+            </p>
+            <p class="mt-2">
+              预览将在 dev server 启动后显示
+            </p>
+          </div>
         </div>
       </div>
     </div>
