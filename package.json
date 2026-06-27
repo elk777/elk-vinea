@@ -3,6 +3,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "local": "bash scripts/start-local.sh",
     "dev": "pnpm --filter @elk/web dev",
     "build": "pnpm --filter @elk/web build",
     "typecheck": "pnpm -r typecheck",
