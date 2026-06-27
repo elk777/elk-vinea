@@ -4,56 +4,116 @@ interface TurnstileApi {
   reset: (id?: string) => void
 }
 
+type AuthAction = 'login' | 'signup' | 'magic' | 'github' | 'google'
+type CaptchaState = 'idle' | 'loading' | 'ready' | 'failed'
+
 const supabase = useSupabaseClient()
+const user = useSupabaseUser()
 const config = useRuntimeConfig()
 const email = shallowRef('')
 const password = shallowRef('')
 const captchaToken = shallowRef('')
+const captchaState = shallowRef<CaptchaState>('idle')
+const pendingAction = shallowRef<AuthAction | null>(null)
+const authError = shallowRef('')
+const authInfo = shallowRef('')
 const toast = useToast()
-const turnstileSiteKey = computed(() => config.public.turnstileSiteKey.trim())
+const turnstileSiteKey = computed(() => String(config.public.turnstileSiteKey ?? '').trim())
 const captchaEnabled = computed(() => turnstileSiteKey.value.length > 0)
-const authDisabled = computed(() => captchaEnabled.value && !captchaToken.value)
+const passwordReady = computed(() => password.value.length > 0)
+const captchaReady = computed(() => !captchaEnabled.value || captchaToken.value.length > 0)
+const authBusy = computed(() => pendingAction.value != null)
+const captchaStatusText = computed(() => {
+  if (!captchaEnabled.value) return ''
+  if (captchaState.value === 'failed') return '验证码加载失败。本地开发请重新执行 pnpm local 后刷新页面'
+  if (captchaState.value === 'loading') return '验证码正在加载，如果这里一直为空，请确认本地验证码已关闭'
+  if (!captchaToken.value) return '请先完成验证码'
+  return ''
+})
 
 let widgetId: string | undefined
 
-useHead({
-  script: [
-    {
-      src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-      async: true,
-      defer: true,
-    },
-  ],
-})
+if (captchaEnabled.value) {
+  useHead({
+    script: [
+      {
+        src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
+        async: true,
+        defer: true,
+      },
+    ],
+  })
+}
 
 function turnstile(): TurnstileApi | undefined {
   return (window as unknown as { turnstile?: TurnstileApi }).turnstile
 }
 
-onMounted(function render(): void {
-  if (!captchaEnabled.value) return
+function renderTurnstile(): void {
+  if (!captchaEnabled.value || widgetId) return
 
-  const api = turnstile()
-  if (!api) {
-    setTimeout(render, 200)
-    return
+  captchaState.value = 'loading'
+  const startedAt = Date.now()
+
+  function tryRender(): void {
+    const api = turnstile()
+    if (!api) {
+      if (Date.now() - startedAt > 8000) {
+        captchaState.value = 'failed'
+        return
+      }
+      window.setTimeout(tryRender, 200)
+      return
+    }
+
+    try {
+      widgetId = api.render('#cf-turnstile', {
+        sitekey: turnstileSiteKey.value,
+        callback: (token: string) => {
+          captchaToken.value = token
+          captchaState.value = 'ready'
+        },
+        'expired-callback': () => {
+          captchaToken.value = ''
+        },
+        'error-callback': () => {
+          captchaToken.value = ''
+          captchaState.value = 'failed'
+        },
+      })
+      captchaState.value = 'ready'
+    } catch {
+      captchaState.value = 'failed'
+    }
   }
 
-  widgetId = api.render('#cf-turnstile', {
-    sitekey: turnstileSiteKey.value,
-    callback: (token: string) => {
-      captchaToken.value = token
-    },
-    'expired-callback': () => {
-      captchaToken.value = ''
-    },
-  })
+  tryRender()
+}
+
+onMounted(() => {
+  renderTurnstile()
+})
+
+watch(
+  user,
+  async (value) => {
+    if (value) await navigateTo('/projects')
+  },
+  { immediate: true },
+)
+
+watch([email, password], () => {
+  if (authError.value || authInfo.value) clearAuthMessage()
 })
 
 function resetCaptcha(): void {
   if (!captchaEnabled.value) return
 
-  turnstile()?.reset(widgetId)
+  try {
+    turnstile()?.reset(widgetId)
+  } catch {
+    captchaState.value = 'failed'
+  }
   captchaToken.value = ''
 }
 
@@ -61,59 +121,190 @@ function captchaOptions(): { captchaToken?: string } {
   return captchaEnabled.value ? { captchaToken: captchaToken.value } : {}
 }
 
-async function signInPassword(): Promise<void> {
-  const { error } = await supabase.auth.signInWithPassword({
-    email: email.value,
-    password: password.value,
-    options: captchaOptions(),
-  })
+function clearAuthMessage(): void {
+  authError.value = ''
+  authInfo.value = ''
+}
 
-  resetCaptcha()
-  if (error) {
-    toast.add({ title: '登录失败', description: error.message, color: 'error' })
-    return
+function setAuthInfo(title: string, description: string): void {
+  authError.value = ''
+  authInfo.value = description
+  toast.add({ title, description, color: 'success' })
+}
+
+function authErrorMessage(error: unknown): string {
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : '请求失败，请稍后再试'
+  const normalized = message.toLowerCase()
+
+  if (normalized.includes('invalid login credentials')) return '邮箱或密码不正确'
+  if (normalized.includes('email not confirmed')) return '邮箱还没有完成验证，请先打开验证邮件'
+  if (normalized.includes('user already registered') || normalized.includes('already registered')) {
+    return '这个邮箱已经注册，可以直接登录'
   }
+  if (normalized.includes('signup') && normalized.includes('disabled')) return '当前不允许注册，请检查 Supabase Auth 配置'
+  if (normalized.includes('captcha')) return '验证码校验失败，请刷新页面后再试'
+  if (normalized.includes('rate limit') || normalized.includes('too many')) return '请求太频繁，请稍后再试'
+  if (normalized.includes('fetch')) return '无法连接本地 Supabase，请确认 pnpm local 仍在运行'
 
-  await navigateTo('/projects')
+  return message
+}
+
+function setAuthError(title: string, error: unknown): void {
+  const description = authErrorMessage(error)
+  authError.value = description
+  authInfo.value = ''
+  toast.add({ title, description, color: 'error' })
+}
+
+function validateEmail(): boolean {
+  clearAuthMessage()
+  const value = email.value.trim()
+  if (!value) {
+    authError.value = '请先填写邮箱'
+    return false
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    authError.value = '请输入有效的邮箱地址'
+    return false
+  }
+  return true
+}
+
+function validatePasswordAuth(): boolean {
+  if (!validateEmail()) return false
+  if (!passwordReady.value) {
+    authError.value = '请先填写密码'
+    return false
+  }
+  if (password.value.length < 6) {
+    authError.value = '密码至少需要 6 位'
+    return false
+  }
+  if (!captchaReady.value) {
+    authError.value = captchaStatusText.value || '请先完成验证码'
+    return false
+  }
+  return true
+}
+
+function validateMagicAuth(): boolean {
+  if (!validateEmail()) return false
+  if (!captchaReady.value) {
+    authError.value = captchaStatusText.value || '请先完成验证码'
+    return false
+  }
+  return true
+}
+
+function authRedirectTo(): string {
+  return `${window.location.origin}/confirm`
+}
+
+async function signInPassword(): Promise<void> {
+  if (!validatePasswordAuth()) return
+  pendingAction.value = 'login'
+
+  try {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.value.trim(),
+      password: password.value,
+      options: captchaOptions(),
+    })
+
+    if (error) {
+      setAuthError('登录失败', error)
+      return
+    }
+
+    await navigateTo('/projects')
+  } catch (error) {
+    setAuthError('登录失败', error)
+  } finally {
+    resetCaptcha()
+    pendingAction.value = null
+  }
 }
 
 async function signUpPassword(): Promise<void> {
-  const { error } = await supabase.auth.signUp({
-    email: email.value,
-    password: password.value,
-    options: captchaOptions(),
-  })
+  if (!validatePasswordAuth()) return
+  pendingAction.value = 'signup'
 
-  resetCaptcha()
-  toast.add(
-    error
-      ? { title: '注册失败', description: error.message, color: 'error' }
-      : { title: '验证邮件已发送', color: 'success' },
-  )
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: email.value.trim(),
+      password: password.value,
+      options: {
+        ...captchaOptions(),
+        emailRedirectTo: authRedirectTo(),
+      },
+    })
+
+    if (error) {
+      setAuthError('注册失败', error)
+      return
+    }
+
+    if (data.session) {
+      setAuthInfo('注册成功', '注册成功，正在进入项目工作台')
+      await navigateTo('/projects')
+      return
+    }
+
+    setAuthInfo('注册成功', '注册成功，请打开邮箱中的验证链接后再登录')
+  } catch (error) {
+    setAuthError('注册失败', error)
+  } finally {
+    resetCaptcha()
+    pendingAction.value = null
+  }
 }
 
 async function signInMagic(): Promise<void> {
-  const { error } = await supabase.auth.signInWithOtp({
-    email: email.value,
-    options: captchaOptions(),
-  })
+  if (!validateMagicAuth()) return
+  pendingAction.value = 'magic'
 
-  resetCaptcha()
-  toast.add(
-    error
-      ? { title: '发送失败', description: error.message, color: 'error' }
-      : { title: '魔法链接已发送', color: 'success' },
-  )
+  try {
+    const { error } = await supabase.auth.signInWithOtp({
+      email: email.value.trim(),
+      options: {
+        ...captchaOptions(),
+        emailRedirectTo: authRedirectTo(),
+      },
+    })
+
+    if (error) {
+      setAuthError('发送失败', error)
+      return
+    }
+
+    setAuthInfo('魔法链接已发送', '魔法链接已发送，请到邮箱中打开登录链接')
+  } catch (error) {
+    setAuthError('发送失败', error)
+  } finally {
+    resetCaptcha()
+    pendingAction.value = null
+  }
 }
 
 async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider,
-    options: { redirectTo: `${window.location.origin}/confirm` },
-  })
+  clearAuthMessage()
+  pendingAction.value = provider
 
-  if (error) {
-    toast.add({ title: '登录失败', description: error.message, color: 'error' })
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: authRedirectTo() },
+    })
+
+    if (error) setAuthError('登录失败', error)
+  } catch (error) {
+    setAuthError('登录失败', error)
+  } finally {
+    pendingAction.value = null
   }
 }
 </script>
@@ -219,10 +410,31 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
           />
 
           <div v-if="captchaEnabled" class="rounded-md border border-[#d6dddd] bg-[#f7f9f8] p-3">
-            <div id="cf-turnstile" />
+            <div id="cf-turnstile" class="min-h-8" />
+            <p
+              v-if="captchaStatusText"
+              class="mt-2 text-sm text-[#b45309]"
+            >
+              {{ captchaStatusText }}
+            </p>
           </div>
           <p v-else class="rounded-md border border-[#d6dddd] bg-[#f7f9f8] px-3 py-2 text-sm text-[#64727f]">
-            本地验证码未启用
+            本地验证码已关闭，可以直接登录或注册
+          </p>
+
+          <p
+            v-if="authError"
+            class="rounded-md border border-[#fecaca] bg-[#fff1f2] px-3 py-2 text-sm text-[#b91c1c]"
+            aria-live="polite"
+          >
+            {{ authError }}
+          </p>
+          <p
+            v-else-if="authInfo"
+            class="rounded-md border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-sm text-[#166534]"
+            aria-live="polite"
+          >
+            {{ authInfo }}
           </p>
 
           <div class="grid gap-2 sm:grid-cols-2">
@@ -231,7 +443,8 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
               icon="i-lucide-log-in"
               size="xl"
               class="justify-center"
-              :disabled="authDisabled"
+              :loading="pendingAction === 'login'"
+              :disabled="authBusy"
             >
               登录
             </UButton>
@@ -242,7 +455,8 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
               color="neutral"
               variant="soft"
               class="justify-center"
-              :disabled="authDisabled"
+              :loading="pendingAction === 'signup'"
+              :disabled="authBusy"
               @click="signUpPassword"
             >
               注册
@@ -256,7 +470,8 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
             size="lg"
             color="neutral"
             variant="ghost"
-            :disabled="authDisabled"
+            :loading="pendingAction === 'magic'"
+            :disabled="authBusy"
             @click="signInMagic"
           >
             发送邮箱魔法链接
@@ -272,6 +487,8 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
             color="neutral"
             variant="outline"
             class="justify-center"
+            :loading="pendingAction === 'github'"
+            :disabled="authBusy"
             @click="signInOAuth('github')"
           >
             GitHub 登录
@@ -282,6 +499,8 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
             color="neutral"
             variant="outline"
             class="justify-center"
+            :loading="pendingAction === 'google'"
+            :disabled="authBusy"
             @click="signInOAuth('google')"
           >
             Google 登录
