@@ -1,54 +1,85 @@
 <script setup lang="ts">
-import type { Project } from '@elk/shared-schema'
-import type { FileSystemTree } from '@elk/webcontainer-runtime'
-
 const route = useRoute()
 const store = useWorkspaceStore()
-const { loadProject, startPreview } = useWebContainer()
+const loader = useProjectLoader()
+const lock = useProjectLock()
+const persistence = usePersistence()
+const webcontainer = useWebContainer()
 const projectId = computed(() => String(route.params.id))
-const { data } = await useAsyncData(
-  () => `project-${projectId.value}`,
-  () => $fetch<Project>(`/api/projects/${projectId.value}`),
-)
-const projectName = computed(() => data.value?.name ?? '工作台')
+const projectName = computed(() => store.project?.name ?? '工作台')
 const bootError = shallowRef<string | null>(null)
+const showConflict = shallowRef(false)
+const conflictInfo = shallowRef<{ lastActivityAt: string; expiresAt: string } | null>(null)
 
-const SMOKE_TREE: FileSystemTree = {
-  'package.json': {
-    file: {
-      contents: JSON.stringify({
-        name: 'elk-smoke',
-        type: 'module',
-        scripts: { dev: 'node server.mjs' },
-      }, null, 2),
-    },
-  },
-  'server.mjs': {
-    file: {
-      contents: [
-        "import http from 'node:http'",
-        "http.createServer((_, res) => res.end('<h1>WebContainer OK</h1>')).listen(3000)",
-      ].join('\n'),
-    },
-  },
-}
-
-watch(
-  data,
-  (project) => {
-    if (project) store.setProject(project)
-  },
-  { immediate: true },
-)
+persistence.onConflict((currentVersion) => {
+  store.setProjectVersion(currentVersion)
+  conflictInfo.value = {
+    lastActivityAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 90_000).toISOString(),
+  }
+  showConflict.value = true
+})
 
 onMounted(async () => {
   try {
-    await loadProject(SMOKE_TREE, [])
-    await startPreview('npm run dev')
+    const { files, postScaffoldCommands } = await loader.load(projectId.value)
+    await webcontainer.boot()
+    await webcontainer.loadProject(files, postScaffoldCommands)
+    await webcontainer.startPreview('npm run dev')
+
+    const acquired = await lock.acquire(projectId.value)
+    if (!acquired.ok) {
+      conflictInfo.value = {
+        lastActivityAt: acquired.lastActivityAt,
+        expiresAt: acquired.expiresAt,
+      }
+      showConflict.value = true
+      return
+    }
+
+    lock.startHeartbeat(projectId.value, acquired.sessionId, () => {
+      conflictInfo.value = {
+        lastActivityAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 90_000).toISOString(),
+      }
+      showConflict.value = true
+    })
+    lock.releaseOnUnload(projectId.value, acquired.sessionId)
+    persistence.start(projectId.value, acquired.sessionId)
   } catch (error) {
     bootError.value = error instanceof Error ? error.message : String(error)
   }
 })
+
+onBeforeUnmount(() => {
+  persistence.stop()
+  const sessionId = store.sessionId
+  if (!sessionId) return
+
+  void (async () => {
+    await persistence.flush(projectId.value, sessionId)
+    lock.stopHeartbeat()
+    await $fetch(`/api/projects/${projectId.value}/unlock`, {
+      method: 'POST',
+      body: { sessionId },
+    }).catch(() => {})
+    store.setSession(null)
+  })()
+})
+
+function onConflictResolved(sessionId: string): void {
+  showConflict.value = false
+  conflictInfo.value = null
+  lock.startHeartbeat(projectId.value, sessionId, () => {
+    showConflict.value = true
+  })
+  lock.releaseOnUnload(projectId.value, sessionId)
+  persistence.start(projectId.value, sessionId)
+}
+
+function onConflictCancelled(): void {
+  void navigateTo('/projects')
+}
 </script>
 
 <template>
@@ -73,7 +104,7 @@ onMounted(async () => {
           boot error
         </UBadge>
         <UBadge color="neutral" variant="soft" class="elk-mono">
-          v{{ data?.current_version ?? 0 }}
+          v{{ store.project?.current_version ?? 0 }}
         </UBadge>
       </div>
     </header>
@@ -83,5 +114,13 @@ onMounted(async () => {
       <WorkspaceChatPanel />
       <WorkspacePreview />
     </div>
+
+    <LockConflictDialog
+      v-if="showConflict && conflictInfo"
+      :project-id="projectId"
+      :held-by="conflictInfo"
+      @resolved="onConflictResolved"
+      @cancelled="onConflictCancelled"
+    />
   </main>
 </template>
