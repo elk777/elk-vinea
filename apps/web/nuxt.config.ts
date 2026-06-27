@@ -2,7 +2,7 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
-  modules: ['@nuxtjs/supabase', '@nuxt/ui'],
+  modules: ['@nuxtjs/supabase', '@nuxt/ui', '@pinia/nuxt'],
   supabase: {
     redirectOptions: { login: '/login', callback: '/confirm', exclude: ['/'] },
   },
