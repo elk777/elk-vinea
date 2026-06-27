@@ -12,6 +12,7 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
+    "@ai-sdk/vue": "^1",
     "@elk/agent-core": "workspace:*",
     "@elk/shared-schema": "workspace:*",
     "@elk/webcontainer-runtime": "workspace:*",

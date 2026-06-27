@@ -10,6 +10,7 @@ import {
   buildSystemPrompt,
   decideMode,
   pickProvider,
+  toolDefinitions,
   type HistoryMessage,
 } from '@elk/agent-core'
 import { loadAndDecryptModelConfig } from '~~/server/utils/model-config'
@@ -43,7 +44,7 @@ interface ConversationSelectFilters {
 interface ConversationInsertPayload {
   project_id: string
   role: HistoryMessage['role']
-  content_json: { text: string }
+  content_json: unknown
   model_provider?: string
   model_name?: string
   tokens_input?: number | null
@@ -91,9 +92,6 @@ export default defineEventHandler(async (event) => {
     currentVersion: project.current_version,
     userMessage: body.userMessage,
   })
-  if (mode !== 'A') {
-    throw createError({ statusCode: 501, statusMessage: '模式 B 由 06 计划实现' })
-  }
 
   const providerConfig = await loadAndDecryptModelConfig(client, user.id, body.modelConfigId)
   const model = pickProvider(providerConfig)
@@ -118,19 +116,45 @@ export default defineEventHandler(async (event) => {
     content_json: { text: body.userMessage },
   })
 
+  const messages = buildMessages({
+    history,
+    context,
+    userMessage: body.userMessage,
+  })
+
+  if (mode === 'A') {
+    const result = streamText({
+      model,
+      system: buildSystemPrompt('A'),
+      messages,
+      onFinish: async ({ text, usage }) => {
+        await conversationsTable.insert({
+          project_id: body.projectId,
+          role: 'assistant',
+          content_json: { text },
+          model_provider: providerConfig.kind,
+          model_name: providerConfig.model,
+          tokens_input: usage.promptTokens,
+          tokens_output: usage.completionTokens,
+        })
+      },
+    })
+
+    return result.toTextStreamResponse()
+  }
+
   const result = streamText({
     model,
-    system: buildSystemPrompt('A'),
-    messages: buildMessages({
-      history,
-      context,
-      userMessage: body.userMessage,
-    }),
-    onFinish: async ({ text, usage }) => {
+    system: buildSystemPrompt('B'),
+    messages,
+    tools: toolDefinitions,
+    maxSteps: 12,
+    onStepFinish: async ({ text, toolCalls, usage }) => {
+      if (!text && toolCalls.length === 0) return
       await conversationsTable.insert({
         project_id: body.projectId,
         role: 'assistant',
-        content_json: { text },
+        content_json: { text, toolCalls },
         model_provider: providerConfig.kind,
         model_name: providerConfig.model,
         tokens_input: usage.promptTokens,
@@ -139,5 +163,5 @@ export default defineEventHandler(async (event) => {
     },
   })
 
-  return result.toTextStreamResponse()
+  return result.toDataStreamResponse()
 })

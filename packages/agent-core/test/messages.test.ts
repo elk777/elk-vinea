@@ -6,8 +6,10 @@ describe('messages', () => {
     expect(buildSystemPrompt('A')).toContain('<ai-action')
   })
 
-  it('模式 B 系统提示词不含 action 协议', () => {
-    expect(buildSystemPrompt('B')).not.toContain('<ai-action')
+  it('模式 B 系统提示词含工具规则、不含 action 协议', () => {
+    const system = buildSystemPrompt('B')
+    expect(system).not.toContain('<ai-action')
+    expect(system).toContain('apply_patch')
   })
 
   it('buildMessages 末尾是注入 context + user', () => {

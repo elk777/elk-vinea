@@ -7,7 +7,15 @@ import type {
 type WebContainerRuntime = typeof import('@elk/webcontainer-runtime')
 
 const previewUrl = shallowRef('')
+const devLogBuffer: string[] = []
 let runtimePromise: Promise<WebContainerRuntime> | null = null
+
+function appendDevLog(chunk: string): void {
+  devLogBuffer.push(chunk)
+  if (devLogBuffer.length > 500) {
+    devLogBuffer.splice(0, devLogBuffer.length - 500)
+  }
+}
 
 function assertClient(): void {
   if (!import.meta.client) {
@@ -25,10 +33,13 @@ export function useWebContainer(): {
   boot: () => Promise<unknown>
   loadProject: (files: FileSystemTree, cmds: string[]) => Promise<void>
   refreshTree: () => Promise<void>
+  listTree: () => Promise<FileNode[]>
   readFile: (path: string) => Promise<string>
   writeFile: (path: string, content: string) => Promise<void>
+  deleteFile: (path: string) => Promise<void>
   runCommand: (cmd: string, onData?: (chunk: string) => void) => Promise<CommandResult>
   startPreview: (cmd: string, onData?: (chunk: string) => void) => Promise<void>
+  readLogs: (source: 'dev' | 'build') => Promise<string>
   previewUrl: typeof previewUrl
 } {
   const store = useWorkspaceStore()
@@ -37,6 +48,11 @@ export function useWebContainer(): {
     const runtime = await getRuntime()
     const nodes: FileNode[] = await runtime.listTree()
     store.setFileTree(nodes)
+  }
+
+  async function listTree(): Promise<FileNode[]> {
+    const runtime = await getRuntime()
+    return await runtime.listTree()
   }
 
   async function loadProject(files: FileSystemTree, cmds: string[]): Promise<void> {
@@ -56,12 +72,22 @@ export function useWebContainer(): {
     await refreshTree()
   }
 
+  async function deleteFile(path: string): Promise<void> {
+    const runtime = await getRuntime()
+    const wc = await runtime.getWebContainer()
+    await wc.fs.rm(path, { force: true, recursive: true })
+    await refreshTree()
+  }
+
   async function runCommand(
     cmd: string,
     onData?: (chunk: string) => void,
   ): Promise<CommandResult> {
     const runtime = await getRuntime()
-    return await runtime.runCommand(cmd, onData)
+    return await runtime.runCommand(cmd, (chunk) => {
+      appendDevLog(chunk)
+      onData?.(chunk)
+    })
   }
 
   async function startPreview(
@@ -69,8 +95,15 @@ export function useWebContainer(): {
     onData?: (chunk: string) => void,
   ): Promise<void> {
     const runtime = await getRuntime()
-    const { url } = await runtime.startDevServer(cmd, onData)
+    const { url } = await runtime.startDevServer(cmd, (chunk) => {
+      appendDevLog(chunk)
+      onData?.(chunk)
+    })
     previewUrl.value = url
+  }
+
+  async function readLogs(_source: 'dev' | 'build'): Promise<string> {
+    return devLogBuffer.join('')
   }
 
   return {
@@ -80,10 +113,13 @@ export function useWebContainer(): {
     },
     loadProject,
     refreshTree,
+    listTree,
     readFile,
     writeFile,
+    deleteFile,
     runCommand,
     startPreview,
+    readLogs,
     previewUrl,
   }
 }
