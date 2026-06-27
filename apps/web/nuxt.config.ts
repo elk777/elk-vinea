@@ -8,6 +8,10 @@ export default defineNuxtConfig({
     redirectOptions: { login: '/login', callback: '/confirm', exclude: ['/'] },
   },
   runtimeConfig: {
+    masterEncryptionKey: process.env.MASTER_ENCRYPTION_KEY,
+    modelStubApiKey: process.env.MODEL_STUB_API_KEY,
+    modelStubModel: process.env.MODEL_STUB_MODEL,
+    modelStubBaseUrl: process.env.MODEL_STUB_BASE_URL,
     public: {
       turnstileSiteKey: '',
     },

@@ -1,30 +1,44 @@
 <script setup lang="ts">
-interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-}
+import { decideMode } from '@elk/agent-core'
 
 const store = useWorkspaceStore()
-const emit = defineEmits<{
-  send: [text: string]
-}>()
-const messages = ref<ChatMessage[]>([])
-const draft = shallowRef('')
+const { messages, isStreaming, shellCards, send } = useAgent()
+const { draft, load: loadDraft, clear: clearDraft } = useDraft(() => store.project?.id)
 const projectName = computed(() => store.project?.name ?? '工作台')
+const PLACEHOLDER_MODEL_CONFIG_ID = '00000000-0000-0000-0000-000000000000'
 
-function createMessageId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${messages.value.length}`
-}
+watch(
+  () => store.project?.id,
+  () => {
+    void loadDraft()
+  },
+  { immediate: true },
+)
 
-function onSend(): void {
+async function onSend(): Promise<void> {
   const text = draft.value.trim()
-  if (!text) return
+  if (!text || isStreaming.value || !store.project) return
 
-  messages.value.push({ id: createMessageId(), role: 'user', text })
-  emit('send', text)
-  draft.value = ''
+  const project = store.project
+  await clearDraft()
+  const mode = decideMode({
+    currentVersion: project.current_version,
+    userMessage: text,
+  })
+  await send({
+    projectId: project.id,
+    mode,
+    userMessage: text,
+    modelConfigId: PLACEHOLDER_MODEL_CONFIG_ID,
+  })
 }
+
+const shellStatusClass = computed(() => ({
+  queued: 'text-[#f2b84b]',
+  running: 'text-[#f2b84b]',
+  success: 'text-[#22c55e]',
+  error: 'text-[#ef4444]',
+}))
 </script>
 
 <template>
@@ -37,7 +51,7 @@ function onSend(): void {
     </header>
 
     <div class="min-h-0 flex-1 overflow-auto p-4">
-      <div v-if="messages.length > 0" class="space-y-3">
+      <div v-if="messages.length > 0 || shellCards.length > 0" class="space-y-3">
         <div
           v-for="message in messages"
           :key="message.id"
@@ -53,13 +67,17 @@ function onSend(): void {
             {{ message.text }}
           </p>
         </div>
-      </div>
 
-      <WorkspaceTerminalCard
-        v-if="false"
-        title="npm install"
-        status="running"
-      />
+        <div
+          v-for="card in shellCards"
+          :key="card.id"
+          class="elk-mono flex items-center gap-2 rounded-md bg-[#111820] px-3 py-2 text-xs text-[#d7e1e4]"
+        >
+          <span :class="shellStatusClass[card.status]">●</span>
+          <span class="min-w-0 flex-1 truncate">$ {{ card.command }}</span>
+          <span class="uppercase text-[#8fa3aa]">{{ card.status }}</span>
+        </div>
+      </div>
 
       <div v-else class="flex h-full items-center justify-center px-6 text-center text-sm text-[#64727f]">
         <div>
@@ -79,10 +97,16 @@ function onSend(): void {
           v-model="draft"
           :rows="2"
           class="min-w-0 flex-1"
+          :disabled="isStreaming"
           placeholder="描述你想要的功能..."
           @keydown.enter.exact.prevent="onSend"
         />
-        <UButton icon="i-lucide-send" class="h-10" @click="onSend">
+        <UButton
+          icon="i-lucide-send"
+          class="h-10"
+          :loading="isStreaming"
+          @click="onSend"
+        >
           发送
         </UButton>
       </div>
