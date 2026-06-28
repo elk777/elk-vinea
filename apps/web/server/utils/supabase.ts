@@ -21,8 +21,21 @@ function unauthorizedError(): Error & { statusCode: number; statusMessage: strin
   })
 }
 
+function isMissingAuthSessionError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const statusMessage = (error as Error & { statusMessage?: unknown }).statusMessage
+  return error.message === 'Auth session missing!' || statusMessage === 'Auth session missing!'
+}
+
 export async function requireUser(event: SupabaseEvent): Promise<SupabaseUser> {
-  const user = await serverSupabaseUser(event)
+  let user: Awaited<ReturnType<typeof serverSupabaseUser>>
+  try {
+    user = await serverSupabaseUser(event)
+  } catch (error) {
+    if (isMissingAuthSessionError(error)) throw unauthorizedError()
+    throw error
+  }
+
   if (!user) throw unauthorizedError()
   return user
 }

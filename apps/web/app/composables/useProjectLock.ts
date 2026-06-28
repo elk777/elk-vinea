@@ -6,6 +6,7 @@ import {
 } from '@elk/shared-schema'
 
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+let unloadHandler: (() => void) | null = null
 
 type AcquireResult =
   | { ok: true; sessionId: string }
@@ -98,10 +99,14 @@ export function useProjectLock(): {
   }
 
   function releaseOnUnload(projectId: string, sessionId: string): void {
-    window.addEventListener('beforeunload', () => {
+    if (unloadHandler) {
+      window.removeEventListener('beforeunload', unloadHandler)
+    }
+    unloadHandler = () => {
       const blob = new Blob([JSON.stringify({ sessionId })], { type: 'text/plain' })
       navigator.sendBeacon(`/api/projects/${projectId}/unlock`, blob)
-    }, { once: true })
+    }
+    window.addEventListener('beforeunload', unloadHandler, { once: true })
   }
 
   return {

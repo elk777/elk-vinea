@@ -33,3 +33,9 @@ packages/*/dist
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json
+
+# Agent env
+.codex
+.claude
+.trellis
+.agents

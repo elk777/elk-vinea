@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { FileNode } from '@elk/webcontainer-runtime'
+import WorkspaceCodeEditor from './CodeEditor.vue'
 
 interface VisibleFileNode {
   node: FileNode
@@ -7,20 +8,12 @@ interface VisibleFileNode {
 }
 
 const store = useWorkspaceStore()
-const { readFile } = useWebContainer()
-const MonacoEditor = defineAsyncComponent({
-  loader: () => import('monaco-editor-vue3').then((module) => module.CodeEditor),
-  delay: 200,
-  timeout: 30000,
-})
+const { readFile, writeFile } = useWebContainer()
 const code = shallowRef('// 选择文件查看内容')
-const editorOptions = {
-  automaticLayout: true,
-  fontSize: 13,
-  minimap: { enabled: false },
-  scrollBeyondLastLine: false,
-  tabSize: 2,
-}
+const loadedContent = shallowRef('')
+const loadedPath = shallowRef<string | null>(null)
+const isSaving = shallowRef(false)
+const saveError = shallowRef('')
 
 function flattenFileNodes(nodes: FileNode[], depth = 0): VisibleFileNode[] {
   return nodes.flatMap((node) => [
@@ -30,6 +23,12 @@ function flattenFileNodes(nodes: FileNode[], depth = 0): VisibleFileNode[] {
 }
 
 const visibleNodes = computed(() => flattenFileNodes(store.fileTree))
+const selectedLabel = computed(() => store.selectedPath ?? '未选择文件')
+const isDirty = computed(() =>
+  !!store.selectedPath
+  && loadedPath.value === store.selectedPath
+  && code.value !== loadedContent.value,
+)
 const selectedLanguage = computed(() => {
   const path = store.selectedPath ?? ''
   if (path.endsWith('.vue')) return 'vue'
@@ -45,6 +44,29 @@ async function onSelect(node: FileNode): Promise<void> {
   store.selectFile(node.path)
 }
 
+async function saveSelectedFile(): Promise<void> {
+  const path = store.selectedPath
+  if (!path || path !== loadedPath.value || isSaving.value || !isDirty.value) return
+
+  isSaving.value = true
+  saveError.value = ''
+  try {
+    await writeFile(path, code.value)
+    loadedContent.value = code.value
+  } catch (error) {
+    saveError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    isSaving.value = false
+  }
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
+  if (!store.selectedPath) return
+  event.preventDefault()
+  void saveSelectedFile()
+}
+
 watch(
   () => store.selectedPath,
   async (path, _previousPath, onCleanup) => {
@@ -55,20 +77,33 @@ watch(
 
     if (!path) {
       code.value = '// 选择文件查看内容'
+      loadedContent.value = code.value
+      loadedPath.value = null
+      saveError.value = ''
       return
     }
 
     try {
       const content = await readFile(path)
-      if (!cancelled) code.value = content
+      if (!cancelled) {
+        code.value = content
+        loadedContent.value = content
+        loadedPath.value = path
+        saveError.value = ''
+      }
     } catch (error) {
       if (!cancelled) {
         code.value = `// 读取失败: ${error instanceof Error ? error.message : String(error)}`
+        loadedContent.value = code.value
+        loadedPath.value = path
       }
     }
   },
   { immediate: true },
 )
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 </script>
 
 <template>
@@ -105,15 +140,30 @@ watch(
     </div>
 
     <ClientOnly>
-      <div class="h-72 min-h-0 border-t border-white/10">
-        <MonacoEditor
-          v-model:value="code"
-          width="100%"
-          height="100%"
-          :language="selectedLanguage"
-          theme="vs-dark"
-          :options="editorOptions"
-        />
+      <div class="flex h-72 min-h-0 flex-col border-t border-white/10">
+        <div class="flex h-9 shrink-0 items-center gap-2 border-b border-white/10 px-2">
+          <span class="min-w-0 flex-1 truncate text-xs text-[#8fa3aa]">{{ selectedLabel }}</span>
+          <span v-if="saveError" class="max-w-24 truncate text-xs text-[#fca5a5]">{{ saveError }}</span>
+          <UTooltip text="保存">
+            <UButton
+              icon="i-lucide-save"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              aria-label="保存文件"
+              :disabled="!isDirty"
+              :loading="isSaving"
+              @click="saveSelectedFile"
+            />
+          </UTooltip>
+        </div>
+        <div class="min-h-0 flex-1">
+          <WorkspaceCodeEditor
+            v-model="code"
+            :language="selectedLanguage"
+            theme="vs-dark"
+          />
+        </div>
       </div>
       <template #fallback>
         <div class="flex h-72 items-center justify-center border-t border-white/10 text-sm text-[#8fa3aa]">

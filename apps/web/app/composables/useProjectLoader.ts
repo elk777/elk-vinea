@@ -4,6 +4,10 @@ import { useOpfs } from './useOpfs'
 
 type TreeNode = FileSystemTree[string]
 type DirectoryTreeNode = { directory: FileSystemTree }
+interface ProjectLoaderResult {
+  files: FileSystemTree
+  postScaffoldCommands: string[]
+}
 
 function isDirectoryTreeNode(node: TreeNode | undefined): node is DirectoryTreeNode {
   return !!node && 'directory' in node
@@ -33,30 +37,17 @@ function collectFiles(nodes: FileNode[]): string[] {
   })
 }
 
-function createSmokeTree(): FileSystemTree {
-  return {
-    'package.json': {
-      file: {
-        contents: JSON.stringify({
-          name: 'elk-smoke',
-          type: 'module',
-          scripts: { dev: 'node server.mjs' },
-        }, null, 2),
-      },
-    },
-    'server.mjs': {
-      file: {
-        contents: [
-          "import http from 'node:http'",
-          "http.createServer((_, res) => res.end('<h1>WebContainer OK</h1>')).listen(3000)",
-        ].join('\n'),
-      },
-    },
-  }
+export function hasRootPackageJson(files: FileSystemTree): boolean {
+  const node = files['package.json']
+  return !!node && 'file' in node
+}
+
+export function getPostScaffoldCommands(files: FileSystemTree): string[] {
+  return hasRootPackageJson(files) ? ['npm install'] : []
 }
 
 export function useProjectLoader(): {
-  load: (projectId: string) => Promise<{ files: FileSystemTree; postScaffoldCommands: string[] }>
+  load: (projectId: string, knownProject?: Project) => Promise<ProjectLoaderResult>
 } {
   const opfs = useOpfs()
 
@@ -80,7 +71,7 @@ export function useProjectLoader(): {
     )
     const runtime = await import('@elk/webcontainer-runtime')
     const wc = await runtime.getWebContainer()
-    const tmpPath = `/tmp/.snapshot-v${version}.tar.gz`
+    const tmpPath = `/.snapshot-v${version}.tar.gz`
     await wc.fs.writeFile(tmpPath, new Uint8Array(buffer))
     await runtime.runCommand(`tar xzf ${tmpPath} -C / && rm ${tmpPath}`)
 
@@ -96,11 +87,8 @@ export function useProjectLoader(): {
     return tree
   }
 
-  async function load(projectId: string): Promise<{
-    files: FileSystemTree
-    postScaffoldCommands: string[]
-  }> {
-    const project = await $fetch<Project>(`/api/projects/${projectId}`)
+  async function load(projectId: string, knownProject?: Project): Promise<ProjectLoaderResult> {
+    const project = knownProject ?? await $fetch<Project>(`/api/projects/${projectId}`)
     const store = useWorkspaceStore()
     store.setProject(project)
 
@@ -108,13 +96,13 @@ export function useProjectLoader(): {
     const cached = meta?.version === project.current_version
       ? await loadFromOpfs(projectId)
       : null
-    if (cached) return { files: cached, postScaffoldCommands: [] }
+    if (cached) return { files: cached, postScaffoldCommands: getPostScaffoldCommands(cached) }
 
     const latest = await $fetch<{ version: number | null }>(
       `/api/projects/${projectId}/snapshot/latest`,
     )
     if (latest.version == null) {
-      return { files: createSmokeTree(), postScaffoldCommands: [] }
+      return { files: {}, postScaffoldCommands: [] }
     }
 
     const files = await loadFromTarball(projectId, latest.version)
@@ -122,7 +110,7 @@ export function useProjectLoader(): {
       version: latest.version,
       updatedAt: new Date().toISOString(),
     })
-    return { files, postScaffoldCommands: ['npm install'] }
+    return { files, postScaffoldCommands: getPostScaffoldCommands(files) }
   }
 
   return { load }

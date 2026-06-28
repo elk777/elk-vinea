@@ -20,6 +20,10 @@ export interface FsChange {
   type: 'add' | 'change' | 'unlink'
 }
 
+export type FsWatchHandle = (() => void) & {
+  flush: () => void
+}
+
 export const IGNORED_SEGMENTS = [
   'node_modules',
   '.git',

@@ -55,3 +55,8 @@ export async function startDevServer(
     })
   })
 }
+
+export function stopDevServer(): void {
+  devServerProcess?.kill()
+  devServerProcess = null
+}

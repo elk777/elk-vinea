@@ -39,6 +39,7 @@ export function useWebContainer(): {
   deleteFile: (path: string) => Promise<void>
   runCommand: (cmd: string, onData?: (chunk: string) => void) => Promise<CommandResult>
   startPreview: (cmd: string, onData?: (chunk: string) => void) => Promise<void>
+  stopPreview: () => Promise<void>
   readLogs: (source: 'dev' | 'build') => Promise<string>
   previewUrl: typeof previewUrl
 } {
@@ -57,6 +58,9 @@ export function useWebContainer(): {
 
   async function loadProject(files: FileSystemTree, cmds: string[]): Promise<void> {
     const runtime = await getRuntime()
+    runtime.stopDevServer()
+    previewUrl.value = ''
+    devLogBuffer.splice(0)
     await runtime.loadProject(files, cmds)
     await refreshTree()
   }
@@ -102,6 +106,12 @@ export function useWebContainer(): {
     previewUrl.value = url
   }
 
+  async function stopPreview(): Promise<void> {
+    const runtime = await getRuntime()
+    runtime.stopDevServer()
+    previewUrl.value = ''
+  }
+
   async function readLogs(_source: 'dev' | 'build'): Promise<string> {
     return devLogBuffer.join('')
   }
@@ -119,6 +129,7 @@ export function useWebContainer(): {
     deleteFile,
     runCommand,
     startPreview,
+    stopPreview,
     readLogs,
     previewUrl,
   }

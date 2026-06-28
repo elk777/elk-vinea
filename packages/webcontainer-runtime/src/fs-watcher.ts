@@ -1,13 +1,22 @@
 import { getWebContainer } from './boot'
 import { isIgnored } from './fs'
-import type { FsChange } from './types'
+import type { FsChange, FsWatchHandle } from './types'
 
 export function createDebouncer<T>(
   ms: number,
   flush: (items: T[]) => void,
-): { push: (item: T) => void; cancel: () => void } {
+): { push: (item: T) => void; flushNow: () => void; cancel: () => void } {
   let buffer: T[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  function flushNow(): void {
+    if (timer) clearTimeout(timer)
+    timer = null
+    if (buffer.length === 0) return
+    const items = buffer
+    buffer = []
+    flush(items)
+  }
 
   function cancel(): void {
     if (timer) clearTimeout(timer)
@@ -20,16 +29,15 @@ export function createDebouncer<T>(
       buffer.push(item)
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
-        flush(buffer)
-        buffer = []
-        timer = null
+        flushNow()
       }, ms)
     },
+    flushNow,
     cancel,
   }
 }
 
-export function watchFs(onBatch: (changes: FsChange[]) => void): () => void {
+export function watchFs(onBatch: (changes: FsChange[]) => void): FsWatchHandle {
   const debouncer = createDebouncer<FsChange>(5000, onBatch)
   let disposed = false
   let stop: (() => void) | undefined
@@ -48,9 +56,14 @@ export function watchFs(onBatch: (changes: FsChange[]) => void): () => void {
     debouncer.cancel()
   })
 
-  return () => {
+  const handle = (() => {
     disposed = true
     debouncer.cancel()
     stop?.()
+  }) as FsWatchHandle
+  handle.flush = () => {
+    if (disposed) return
+    debouncer.flushNow()
   }
+  return handle
 }

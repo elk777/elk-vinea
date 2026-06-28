@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import type { Project } from '@elk/shared-schema'
+import type { FileSystemTree } from '@elk/webcontainer-runtime'
+
 const route = useRoute()
 const store = useWorkspaceStore()
 const loader = useProjectLoader()
@@ -11,21 +14,51 @@ const bootError = shallowRef<string | null>(null)
 const showConflict = shallowRef(false)
 const conflictInfo = shallowRef<{ lastActivityAt: string; expiresAt: string } | null>(null)
 
-persistence.onConflict((currentVersion) => {
-  store.setProjectVersion(currentVersion)
+function hasRunnablePackage(files: FileSystemTree): boolean {
+  const node = files['package.json']
+  return !!node && 'file' in node
+}
+
+function showLockLostConflict(): void {
   conflictInfo.value = {
     lastActivityAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 90_000).toISOString(),
   }
   showConflict.value = true
+  persistence.stop()
+}
+
+async function releaseSession(sessionId: string): Promise<void> {
+  lock.stopHeartbeat()
+  await $fetch(`/api/projects/${projectId.value}/unlock`, {
+    method: 'POST',
+    body: { sessionId },
+  }).catch(() => {})
+  store.setSession(null)
+}
+
+async function startLockedWorkspace(sessionId: string, project?: Project): Promise<void> {
+  lock.startHeartbeat(projectId.value, sessionId, showLockLostConflict)
+  lock.releaseOnUnload(projectId.value, sessionId)
+
+  const { files, postScaffoldCommands } = await loader.load(projectId.value, project)
+  await webcontainer.boot()
+  await webcontainer.loadProject(files, postScaffoldCommands)
+  if (hasRunnablePackage(files)) await webcontainer.startPreview('npm run dev')
+  persistence.start(projectId.value, sessionId)
+}
+
+persistence.onConflict((currentVersion) => {
+  store.setProjectVersion(currentVersion)
+  showLockLostConflict()
 })
 
 onMounted(async () => {
+  let acquiredSessionId: string | null = null
   try {
-    const { files, postScaffoldCommands } = await loader.load(projectId.value)
-    await webcontainer.boot()
-    await webcontainer.loadProject(files, postScaffoldCommands)
-    await webcontainer.startPreview('npm run dev')
+    bootError.value = null
+    const project = await $fetch<Project>(`/api/projects/${projectId.value}`)
+    store.setProject(project)
 
     const acquired = await lock.acquire(projectId.value)
     if (!acquired.ok) {
@@ -37,44 +70,43 @@ onMounted(async () => {
       return
     }
 
-    lock.startHeartbeat(projectId.value, acquired.sessionId, () => {
-      conflictInfo.value = {
-        lastActivityAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 90_000).toISOString(),
-      }
-      showConflict.value = true
-    })
-    lock.releaseOnUnload(projectId.value, acquired.sessionId)
-    persistence.start(projectId.value, acquired.sessionId)
+    acquiredSessionId = acquired.sessionId
+    await startLockedWorkspace(acquired.sessionId, project)
   } catch (error) {
     bootError.value = error instanceof Error ? error.message : String(error)
+    persistence.stop()
+    await webcontainer.stopPreview()
+    if (acquiredSessionId) await releaseSession(acquiredSessionId)
   }
 })
 
 onBeforeUnmount(() => {
-  persistence.stop()
   const sessionId = store.sessionId
-  if (!sessionId) return
+  if (!sessionId) {
+    persistence.stop()
+    return
+  }
 
   void (async () => {
     await persistence.flush(projectId.value, sessionId)
-    lock.stopHeartbeat()
-    await $fetch(`/api/projects/${projectId.value}/unlock`, {
-      method: 'POST',
-      body: { sessionId },
-    }).catch(() => {})
-    store.setSession(null)
+    void persistence.snapshot(projectId.value, sessionId, '切换项目自动').catch(() => {})
+    persistence.stop()
+    await webcontainer.stopPreview()
+    await releaseSession(sessionId)
   })()
 })
 
-function onConflictResolved(sessionId: string): void {
+async function onConflictResolved(sessionId: string): Promise<void> {
   showConflict.value = false
   conflictInfo.value = null
-  lock.startHeartbeat(projectId.value, sessionId, () => {
-    showConflict.value = true
-  })
-  lock.releaseOnUnload(projectId.value, sessionId)
-  persistence.start(projectId.value, sessionId)
+  try {
+    await startLockedWorkspace(sessionId, store.project ?? undefined)
+  } catch (error) {
+    bootError.value = error instanceof Error ? error.message : String(error)
+    persistence.stop()
+    await webcontainer.stopPreview()
+    await releaseSession(sessionId)
+  }
 }
 
 function onConflictCancelled(): void {
