@@ -8,7 +8,7 @@ create table public.user_profiles (
 create table public.user_model_configs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users on delete cascade,
-  provider text check (provider in ('openai','anthropic','openai-compatible')),
+  provider text check (provider in ('openai','anthropic','openai-compatible','anthropic-compatible')),
   display_name text,
   base_url text,
   api_key_ciphertext text not null,

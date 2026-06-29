@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const providerEnum = z.enum(['openai', 'anthropic', 'openai-compatible'])
+export const providerEnum = z.enum(['openai', 'anthropic', 'openai-compatible', 'anthropic-compatible'])
 export type Provider = z.infer<typeof providerEnum>
 
 export const techStackSourceEnum = z.enum([

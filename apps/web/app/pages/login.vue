@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { enterpriseEmailValidationError } from '../utils/enterpriseEmail'
+import { emailFormatValidationError } from '../utils/emailValidation'
 
 interface TurnstileApi {
   render: (el: string, opts: Record<string, unknown>) => string
@@ -230,7 +230,7 @@ function validateEmail(value: string): boolean {
     return false
   }
 
-  const error = enterpriseEmailValidationError(value)
+  const error = emailFormatValidationError(value)
   if (error) {
     authError.value = error
     return false
@@ -532,7 +532,7 @@ async function signInOAuth(provider: OAuthProvider): Promise<void> {
               v-if="activeMode === 'login'"
               v-model="loginEmail"
               icon="i-lucide-mail"
-              placeholder="企业邮箱"
+              placeholder="邮箱"
               type="email"
               size="xl"
               class="w-full"
@@ -542,15 +542,15 @@ async function signInOAuth(provider: OAuthProvider): Promise<void> {
               v-else
               v-model="signupEmail"
               icon="i-lucide-mail"
-              placeholder="企业邮箱"
+              placeholder="邮箱"
               type="email"
               size="xl"
               class="w-full"
               autocomplete="email"
             />
             <p class="flex items-center gap-2 rounded-[8px] border border-[#eadbc9] bg-[#fff8ef]/70 px-3 py-2 text-sm leading-5 text-[#7f7166]">
-              <UIcon name="i-lucide-building-2" class="size-4 shrink-0 text-[#5f8d66]" />
-              请使用公司域名邮箱，不支持 QQ、163、Gmail 等个人邮箱。
+              <UIcon name="i-lucide-mail-check" class="size-4 shrink-0 text-[#5f8d66]" />
+              请填写可接收验证码的邮箱。
             </p>
 
             <UInput

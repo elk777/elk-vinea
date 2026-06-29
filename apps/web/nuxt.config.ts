@@ -4,6 +4,11 @@ export default defineNuxtConfig({
   devtools: { enabled: process.env.NUXT_DEVTOOLS === 'true' },
   modules: ['@nuxtjs/supabase', '@nuxt/ui', '@pinia/nuxt'],
   css: ['~/assets/css/main.css'],
+  vite: {
+    optimizeDeps: {
+      exclude: ['monaco-editor'],
+    },
+  },
   fonts: {
     provider: 'local',
   },

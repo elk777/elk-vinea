@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { timestampSchema } from './datetime'
 
 export const createProjectRequestSchema = z.object({
   name: z.string().min(1).max(100),
@@ -11,7 +12,7 @@ export const projectListItemSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   current_version: z.number().int(),
-  last_opened_at: z.string().datetime().nullable(),
+  last_opened_at: timestampSchema.nullable(),
   is_editing: z.boolean(),
 })
 export type ProjectListItem = z.infer<typeof projectListItemSchema>

@@ -26,9 +26,20 @@ describe('pickProvider', () => {
     expect(model.modelId).toBe('deepseek-chat')
   })
 
-  it('推荐型号清单覆盖三类 provider', () => {
+  it('anthropic-compatible 使用自定义 baseUrl', () => {
+    const model = pickProvider({
+      kind: 'anthropic-compatible',
+      apiKey: 'sk-ant-x',
+      baseUrl: 'https://anthropic-proxy.example.com',
+      model: 'claude-sonnet-4',
+    })
+    expect(model.modelId).toBe('claude-sonnet-4')
+  })
+
+  it('推荐型号清单覆盖四类 provider', () => {
     expect(RECOMMENDED_MODELS.openai).toContain('gpt-5')
     expect(RECOMMENDED_MODELS.anthropic).toContain('claude-opus-4-7')
     expect(RECOMMENDED_MODELS['openai-compatible']).toContain('deepseek-chat')
+    expect(RECOMMENDED_MODELS['anthropic-compatible']).toContain('claude-sonnet-4')
   })
 })

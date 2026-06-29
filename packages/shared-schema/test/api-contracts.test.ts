@@ -13,10 +13,11 @@ describe('api-contracts', () => {
       name: 'demo',
       description: null,
       current_version: 0,
-      last_opened_at: null,
+      last_opened_at: '2026-06-29T10:00:00+00:00',
       is_editing: false,
     })
 
     expect(item.is_editing).toBe(false)
+    expect(item.last_opened_at).toBe('2026-06-29T10:00:00+00:00')
   })
 })

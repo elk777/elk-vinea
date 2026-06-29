@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { timestampSchema } from './datetime'
 
 export const LOCK_TTL_SECONDS = 90 as const
 export const HEARTBEAT_INTERVAL_MS = 30_000 as const
@@ -11,15 +12,15 @@ export type AcquireLockRequest = z.infer<typeof acquireLockRequestSchema>
 export const lockAcquiredSchema = z.object({
   ok: z.literal(true),
   sessionId: z.string().uuid(),
-  expiresAt: z.string().datetime(),
+  expiresAt: timestampSchema,
 })
 export type LockAcquired = z.infer<typeof lockAcquiredSchema>
 
 export const lockHeldByOtherSchema = z.object({
   ok: z.literal(false),
   heldByOther: z.literal(true),
-  lastActivityAt: z.string().datetime(),
-  expiresAt: z.string().datetime(),
+  lastActivityAt: timestampSchema,
+  expiresAt: timestampSchema,
 })
 export type LockHeldByOther = z.infer<typeof lockHeldByOtherSchema>
 
@@ -31,7 +32,7 @@ export type HeartbeatRequest = z.infer<typeof heartbeatRequestSchema>
 export const heartbeatResponseSchema = z.object({
   ok: z.literal(true),
   stillHolder: z.boolean(),
-  expiresAt: z.string().datetime().nullable(),
+  expiresAt: timestampSchema.nullable(),
 })
 export type HeartbeatResponse = z.infer<typeof heartbeatResponseSchema>
 

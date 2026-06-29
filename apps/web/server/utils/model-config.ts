@@ -33,7 +33,8 @@ function isModelConfigRow(value: unknown): value is ModelConfigRow {
   return (
     (row.provider === 'openai'
       || row.provider === 'anthropic'
-      || row.provider === 'openai-compatible')
+      || row.provider === 'openai-compatible'
+      || row.provider === 'anthropic-compatible')
     && typeof row.default_model === 'string'
     && typeof row.api_key_ciphertext === 'string'
     && typeof row.user_id === 'string'
@@ -75,6 +76,16 @@ export async function loadAndDecryptModelConfig(
       }
       return {
         kind: 'openai-compatible',
+        apiKey,
+        baseUrl: data.base_url,
+        model: data.default_model,
+      }
+    case 'anthropic-compatible':
+      if (!data.base_url) {
+        throw createError({ statusCode: 500, statusMessage: 'anthropic-compatible 缺少 base_url' })
+      }
+      return {
+        kind: 'anthropic-compatible',
         apiKey,
         baseUrl: data.base_url,
         model: data.default_model,

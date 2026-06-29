@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { timestampSchema } from './datetime'
 import { conversationRoleEnum } from './enums'
 
 export const conversationSchema = z.object({
@@ -10,14 +11,14 @@ export const conversationSchema = z.object({
   model_name: z.string().nullable(),
   tokens_input: z.number().int().nullable(),
   tokens_output: z.number().int().nullable(),
-  created_at: z.string().datetime(),
+  created_at: timestampSchema,
 })
 export type Conversation = z.infer<typeof conversationSchema>
 
 export const conversationDraftSchema = z.object({
   project_id: z.string().uuid(),
   draft_text: z.string(),
-  updated_at: z.string().datetime(),
+  updated_at: timestampSchema,
 })
 export type ConversationDraft = z.infer<typeof conversationDraftSchema>
 

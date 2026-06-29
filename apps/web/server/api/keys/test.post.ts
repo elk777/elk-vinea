@@ -1,0 +1,29 @@
+import { modelConfigTestRequestSchema } from '@elk/shared-schema'
+import { buildProviderConfig, isCompatibleProvider } from '~~/server/utils/model-provider'
+import { testModelConfig } from '~~/server/utils/model-test'
+import { assertSafeBaseUrl } from '~~/server/utils/ssrf'
+import { requireUser } from '~~/server/utils/supabase'
+
+export default defineEventHandler(async (event) => {
+  await requireUser(event)
+  const body = await readValidatedBody(event, (value) =>
+    modelConfigTestRequestSchema.parse(value))
+
+  const baseUrl = isCompatibleProvider(body.provider) ? body.base_url : undefined
+  if (baseUrl) assertSafeBaseUrl(baseUrl)
+
+  const result = await testModelConfig(buildProviderConfig({
+    provider: body.provider,
+    apiKey: body.api_key,
+    model: body.default_model,
+    baseUrl,
+  }))
+  if (!result.ok) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: `模型测试失败：${result.error}`,
+    })
+  }
+
+  return { ok: true }
+})

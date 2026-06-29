@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { timestampSchema } from './datetime'
 import { techStackSourceEnum } from './enums'
 
 export const techStackSchema = z.object({
@@ -19,10 +20,10 @@ export const projectSchema = z.object({
   tech_stack_source: techStackSourceEnum.nullable(),
   current_version: z.number().int().nonnegative(),
   active_session_id: z.string().uuid().nullable(),
-  active_session_expires_at: z.string().datetime().nullable(),
-  last_opened_at: z.string().datetime().nullable(),
-  created_at: z.string().datetime(),
-  updated_at: z.string().datetime(),
+  active_session_expires_at: timestampSchema.nullable(),
+  last_opened_at: timestampSchema.nullable(),
+  created_at: timestampSchema,
+  updated_at: timestampSchema,
   subscription_tier: z.string().default('free'),
 })
 export type Project = z.infer<typeof projectSchema>

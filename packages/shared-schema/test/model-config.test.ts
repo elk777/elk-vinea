@@ -19,4 +19,15 @@ describe('createModelConfigRequest', () => {
       api_key: 'sk-test-123456',
     })).toThrow()
   })
+
+  it('anthropic-compatible 需要 base_url', () => {
+    const result = createModelConfigRequestSchema.parse({
+      provider: 'anthropic-compatible',
+      base_url: 'https://anthropic-proxy.example.com',
+      default_model: 'claude-sonnet-4',
+      api_key: 'sk-ant-test-123456',
+    })
+
+    expect(result.provider).toBe('anthropic-compatible')
+  })
 })

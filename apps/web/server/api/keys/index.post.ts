@@ -1,8 +1,8 @@
 import { serverSupabaseClient } from '#supabase/server'
 import { createModelConfigRequestSchema, modelConfigPublicSchema } from '@elk/shared-schema'
 import type { ModelConfigPublic } from '@elk/shared-schema'
-import type { ProviderConfig } from '@elk/agent-core'
 import { encryptSecret, maskKey } from '~~/server/utils/crypto'
+import { buildProviderConfig, isCompatibleProvider } from '~~/server/utils/model-provider'
 import { testModelConfig } from '~~/server/utils/model-test'
 import { requireUser } from '~~/server/utils/supabase'
 import { assertSafeBaseUrl } from '~~/server/utils/ssrf'
@@ -43,32 +43,15 @@ interface ModelConfigTable {
   insert(payload: ModelConfigInsertPayload): ModelConfigInsertBuilder
 }
 
-function buildProbeConfig(input: {
-  provider: ModelConfigPublic['provider']
-  apiKey: string
-  model: string
-  baseUrl?: string
-}): ProviderConfig {
-  if (input.provider === 'openai-compatible') {
-    return {
-      kind: 'openai-compatible',
-      apiKey: input.apiKey,
-      baseUrl: input.baseUrl!,
-      model: input.model,
-    }
-  }
-  return { kind: input.provider, apiKey: input.apiKey, model: input.model }
-}
-
 export default defineEventHandler(async (event) => {
   const user = await requireUser(event)
   const body = await readValidatedBody(event, (value) =>
     createModelConfigRequestSchema.parse(value))
 
-  const baseUrl = body.provider === 'openai-compatible' ? body.base_url : undefined
+  const baseUrl = isCompatibleProvider(body.provider) ? body.base_url : undefined
   if (baseUrl) assertSafeBaseUrl(baseUrl)
 
-  const probe = buildProbeConfig({
+  const probe = buildProviderConfig({
     provider: body.provider,
     apiKey: body.api_key,
     model: body.default_model,
