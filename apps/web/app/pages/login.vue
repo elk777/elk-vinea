@@ -9,20 +9,32 @@ interface PublicSupabaseConfig {
   key?: string
 }
 
-type AuthAction = 'login' | 'signup' | 'magic' | 'github' | 'google'
+type AuthMode = 'login' | 'signup'
+type AuthAction = 'send-login-code' | 'send-signup-code' | 'verify-login' | 'verify-signup' | 'github' | 'google'
 type CaptchaState = 'idle' | 'loading' | 'ready' | 'failed'
+type OAuthProvider = 'github' | 'google'
 
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
 const config = useRuntimeConfig()
-const email = shallowRef('')
-const password = shallowRef('')
+const toast = useToast()
+
+const activeMode = shallowRef<AuthMode>('login')
+const loginEmail = shallowRef('')
+const loginOtp = shallowRef('')
+const loginCodeSent = shallowRef(false)
+const signupEmail = shallowRef('')
+const signupName = shallowRef('')
+const signupOtp = shallowRef('')
+const signupCodeSent = shallowRef(false)
 const captchaToken = shallowRef('')
 const captchaState = shallowRef<CaptchaState>('idle')
 const pendingAction = shallowRef<AuthAction | null>(null)
 const authError = shallowRef('')
 const authInfo = shallowRef('')
-const toast = useToast()
+const resendSeconds = shallowRef(0)
+const isLocalDev = shallowRef(false)
+
 const supabaseConfig = computed(() => (config.public.supabase ?? {}) as PublicSupabaseConfig)
 const authConfigured = computed(() => {
   const url = String(supabaseConfig.value.url ?? '').trim()
@@ -31,21 +43,43 @@ const authConfigured = computed(() => {
 })
 const turnstileSiteKey = computed(() => String(config.public.turnstileSiteKey ?? '').trim())
 const captchaEnabled = computed(() => turnstileSiteKey.value.length > 0)
-const passwordReady = computed(() => password.value.length > 0)
 const captchaReady = computed(() => !captchaEnabled.value || captchaToken.value.length > 0)
 const authBusy = computed(() => pendingAction.value != null)
+const currentEmail = computed(() => activeMode.value === 'login' ? loginEmail.value : signupEmail.value)
+const currentOtp = computed(() => activeMode.value === 'login' ? loginOtp.value : signupOtp.value)
+const currentCodeSent = computed(() => activeMode.value === 'login' ? loginCodeSent.value : signupCodeSent.value)
+const isLoginMode = computed(() => activeMode.value === 'login')
+const primaryActionLabel = computed(() => isLoginMode.value ? '验证并登录' : '完成注册')
+const sendActionLabel = computed(() => {
+  if (resendSeconds.value > 0) return `${resendSeconds.value}s`
+  return currentCodeSent.value ? '重新发送' : '发送验证码'
+})
 const authConfigText = computed(() => (
   authConfigured.value ? '' : 'Supabase 环境变量未配置，请先执行 pnpm local 后刷新页面'
 ))
 const captchaStatusText = computed(() => {
-  if (!captchaEnabled.value) return ''
-  if (captchaState.value === 'failed') return '验证码加载失败。本地开发请重新执行 pnpm local 后刷新页面'
-  if (captchaState.value === 'loading') return '验证码正在加载，如果这里一直为空，请确认本地验证码已关闭'
-  if (!captchaToken.value) return '请先完成验证码'
+  if (!captchaEnabled.value) return '本地验证码未配置，请重新执行 pnpm local'
+  if (captchaState.value === 'failed') return '验证码加载失败，请刷新页面后再试'
+  if (captchaState.value === 'loading') return '验证码正在加载'
+  if (!captchaToken.value) return '请先完成人机验证'
   return ''
+})
+const oauthEnabled = computed<Record<OAuthProvider, boolean>>(() => ({
+  github: readBoolean(config.public.authGithubEnabled),
+  google: readBoolean(config.public.authGoogleEnabled),
+}))
+const oauthHintText = computed(() => {
+  const missing = [
+    oauthEnabled.value.github ? '' : 'GitHub',
+    oauthEnabled.value.google ? '' : 'Google',
+  ].filter(Boolean)
+
+  if (missing.length === 0) return ''
+  return `${missing.join(' / ')} 登录未配置 client id / secret`
 })
 
 let widgetId: string | undefined
+let resendTimer: number | undefined
 
 if (captchaEnabled.value) {
   useHead({
@@ -57,6 +91,12 @@ if (captchaEnabled.value) {
       },
     ],
   })
+}
+
+function readBoolean(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value !== 'string') return false
+  return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase())
 }
 
 function turnstile(): TurnstileApi | undefined {
@@ -105,7 +145,12 @@ function renderTurnstile(): void {
 }
 
 onMounted(() => {
+  isLocalDev.value = ['localhost', '127.0.0.1'].includes(window.location.hostname)
   renderTurnstile()
+})
+
+onBeforeUnmount(() => {
+  if (resendTimer) window.clearInterval(resendTimer)
 })
 
 watch(
@@ -116,23 +161,12 @@ watch(
   { immediate: true },
 )
 
-watch([email, password], () => {
+watch([activeMode, loginEmail, loginOtp, signupEmail, signupName, signupOtp], () => {
   if (authError.value || authInfo.value) clearAuthMessage()
 })
 
-function resetCaptcha(): void {
-  if (!captchaEnabled.value) return
-
-  try {
-    turnstile()?.reset(widgetId)
-  } catch {
-    captchaState.value = 'failed'
-  }
-  captchaToken.value = ''
-}
-
-function captchaOptions(): { captchaToken?: string } {
-  return captchaEnabled.value ? { captchaToken: captchaToken.value } : {}
+function setMode(mode: AuthMode): void {
+  activeMode.value = mode
 }
 
 function clearAuthMessage(): void {
@@ -154,13 +188,14 @@ function authErrorMessage(error: unknown): string {
       : '请求失败，请稍后再试'
   const normalized = message.toLowerCase()
 
-  if (normalized.includes('invalid login credentials')) return '邮箱或密码不正确'
-  if (normalized.includes('email not confirmed')) return '邮箱还没有完成验证，请先打开验证邮件'
-  if (normalized.includes('user already registered') || normalized.includes('already registered')) {
+  if (normalized.includes('captcha')) return '验证码校验失败，请刷新页面后再试'
+  if (normalized.includes('otp') || normalized.includes('token')) return '邮箱验证码不正确或已过期，请重新获取'
+  if (normalized.includes('user not found')) return '这个邮箱还没有注册，请先注册账号'
+  if (normalized.includes('already registered') || normalized.includes('already been registered')) {
     return '这个邮箱已经注册，可以直接登录'
   }
   if (normalized.includes('signup') && normalized.includes('disabled')) return '当前不允许注册，请检查 Supabase Auth 配置'
-  if (normalized.includes('captcha')) return '验证码校验失败，请刷新页面后再试'
+  if (normalized.includes('provider') && normalized.includes('disabled')) return '第三方登录未配置，请先填写 OAuth client id / secret'
   if (normalized.includes('rate limit') || normalized.includes('too many')) return '请求太频繁，请稍后再试'
   if (normalized.includes('invalid api key') || normalized.includes('apikey')) return 'Supabase key 无效，请重新执行 pnpm local 同步本地配置'
   if (normalized.includes('fetch')) return '无法连接本地 Supabase，请确认 pnpm local 仍在运行'
@@ -175,14 +210,24 @@ function setAuthError(title: string, error: unknown): void {
   toast.add({ title, description, color: 'error' })
 }
 
-function validateEmail(): boolean {
-  clearAuthMessage()
+function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase()
+}
+
+function normalizeName(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').slice(0, 40)
+}
+
+function normalizeOtp(value: string): string {
+  return value.replace(/\D/g, '').slice(0, 6)
+}
+
+function validateEmail(value: string): boolean {
   if (!authConfigured.value) {
     authError.value = authConfigText.value
     return false
   }
 
-  const value = email.value.trim()
   if (!value) {
     authError.value = '请先填写邮箱'
     return false
@@ -194,105 +239,97 @@ function validateEmail(): boolean {
   return true
 }
 
-function validatePasswordAuth(): boolean {
-  if (!validateEmail()) return false
-  if (!passwordReady.value) {
-    authError.value = '请先填写密码'
-    return false
-  }
-  if (password.value.length < 6) {
-    authError.value = '密码至少需要 6 位'
-    return false
-  }
-  if (!captchaReady.value) {
-    authError.value = captchaStatusText.value || '请先完成验证码'
-    return false
-  }
-  return true
+function validateCaptcha(): boolean {
+  if (captchaReady.value) return true
+  authError.value = captchaStatusText.value || '请先完成人机验证'
+  return false
 }
 
-function validateMagicAuth(): boolean {
-  if (!validateEmail()) return false
-  if (!captchaReady.value) {
-    authError.value = captchaStatusText.value || '请先完成验证码'
+function validateSendCode(mode: AuthMode): boolean {
+  clearAuthMessage()
+  const email = normalizeEmail(mode === 'login' ? loginEmail.value : signupEmail.value)
+  if (!validateEmail(email)) return false
+
+  if (mode === 'signup') {
+    const name = normalizeName(signupName.value)
+    if (name.length < 2) {
+      authError.value = '请填写至少 2 个字符的用户名'
+      return false
+    }
+  }
+
+  return validateCaptcha()
+}
+
+function validateVerify(mode: AuthMode): boolean {
+  clearAuthMessage()
+  const email = normalizeEmail(mode === 'login' ? loginEmail.value : signupEmail.value)
+  const otp = normalizeOtp(mode === 'login' ? loginOtp.value : signupOtp.value)
+  if (!validateEmail(email)) return false
+  if (!currentCodeSent.value) {
+    authError.value = '请先发送邮箱验证码'
     return false
   }
-  return true
+  if (!/^\d{6}$/.test(otp)) {
+    authError.value = '请输入 6 位邮箱验证码'
+    return false
+  }
+  return validateCaptcha()
+}
+
+function captchaOptions(): { captchaToken?: string } {
+  return captchaEnabled.value ? { captchaToken: captchaToken.value } : {}
+}
+
+function resetCaptcha(): void {
+  if (!captchaEnabled.value) return
+
+  try {
+    turnstile()?.reset(widgetId)
+  } catch {
+    captchaState.value = 'failed'
+  }
+  captchaToken.value = ''
+}
+
+function startResendCountdown(): void {
+  resendSeconds.value = 60
+  if (resendTimer) window.clearInterval(resendTimer)
+
+  resendTimer = window.setInterval(() => {
+    resendSeconds.value = Math.max(0, resendSeconds.value - 1)
+    if (resendSeconds.value === 0 && resendTimer) {
+      window.clearInterval(resendTimer)
+      resendTimer = undefined
+    }
+  }, 1000)
 }
 
 function authRedirectTo(): string {
   return `${window.location.origin}/confirm`
 }
 
-async function signInPassword(): Promise<void> {
-  if (!validatePasswordAuth()) return
-  pendingAction.value = 'login'
+async function sendEmailCode(mode: AuthMode): Promise<void> {
+  if (resendSeconds.value > 0 || !validateSendCode(mode)) return
 
-  try {
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.value.trim(),
-      password: password.value,
-      options: captchaOptions(),
-    })
-
-    if (error) {
-      setAuthError('登录失败', error)
-      return
-    }
-
-    await navigateTo('/projects')
-  } catch (error) {
-    setAuthError('登录失败', error)
-  } finally {
-    resetCaptcha()
-    pendingAction.value = null
-  }
-}
-
-async function signUpPassword(): Promise<void> {
-  if (!validatePasswordAuth()) return
-  pendingAction.value = 'signup'
-
-  try {
-    const { data, error } = await supabase.auth.signUp({
-      email: email.value.trim(),
-      password: password.value,
-      options: {
-        ...captchaOptions(),
-        emailRedirectTo: authRedirectTo(),
-      },
-    })
-
-    if (error) {
-      setAuthError('注册失败', error)
-      return
-    }
-
-    if (data.session) {
-      setAuthInfo('注册成功', '注册成功，正在进入项目工作台')
-      await navigateTo('/projects')
-      return
-    }
-
-    setAuthInfo('注册成功', '注册成功，请打开邮箱中的验证链接后再登录')
-  } catch (error) {
-    setAuthError('注册失败', error)
-  } finally {
-    resetCaptcha()
-    pendingAction.value = null
-  }
-}
-
-async function signInMagic(): Promise<void> {
-  if (!validateMagicAuth()) return
-  pendingAction.value = 'magic'
+  const email = normalizeEmail(mode === 'login' ? loginEmail.value : signupEmail.value)
+  const displayName = normalizeName(signupName.value)
+  pendingAction.value = mode === 'login' ? 'send-login-code' : 'send-signup-code'
 
   try {
     const { error } = await supabase.auth.signInWithOtp({
-      email: email.value.trim(),
+      email,
       options: {
         ...captchaOptions(),
         emailRedirectTo: authRedirectTo(),
+        shouldCreateUser: mode === 'signup',
+        data: mode === 'signup'
+          ? {
+              full_name: displayName,
+              name: displayName,
+              display_name: displayName,
+            }
+          : undefined,
       },
     })
 
@@ -301,7 +338,11 @@ async function signInMagic(): Promise<void> {
       return
     }
 
-    setAuthInfo('魔法链接已发送', '魔法链接已发送，请到邮箱中打开登录链接')
+    if (mode === 'login') loginCodeSent.value = true
+    else signupCodeSent.value = true
+
+    startResendCountdown()
+    setAuthInfo('验证码已发送', `请查看 ${email} 收到的 6 位验证码。`)
   } catch (error) {
     setAuthError('发送失败', error)
   } finally {
@@ -310,8 +351,65 @@ async function signInMagic(): Promise<void> {
   }
 }
 
-async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
+async function verifyEmailCode(mode: AuthMode): Promise<void> {
+  if (!validateVerify(mode)) return
+
+  const email = normalizeEmail(mode === 'login' ? loginEmail.value : signupEmail.value)
+  const token = normalizeOtp(mode === 'login' ? loginOtp.value : signupOtp.value)
+  pendingAction.value = mode === 'login' ? 'verify-login' : 'verify-signup'
+
+  try {
+    const { error } = await supabase.auth.verifyOtp({
+      email,
+      token,
+      type: 'email',
+      options: {
+        ...captchaOptions(),
+        redirectTo: authRedirectTo(),
+      },
+    })
+
+    if (error) {
+      setAuthError(mode === 'login' ? '登录失败' : '注册失败', error)
+      return
+    }
+
+    if (mode === 'signup') {
+      const displayName = normalizeName(signupName.value)
+      const { error: updateError } = await supabase.auth.updateUser({
+        data: {
+          full_name: displayName,
+          name: displayName,
+          display_name: displayName,
+        },
+      })
+      if (updateError) {
+        toast.add({
+          title: '用户名保存失败',
+          description: authErrorMessage(updateError),
+          color: 'warning',
+        })
+      }
+    }
+
+    setAuthInfo(mode === 'login' ? '登录成功' : '注册成功', '正在进入项目工作台')
+    await navigateTo('/projects')
+  } catch (error) {
+    setAuthError(mode === 'login' ? '登录失败' : '注册失败', error)
+  } finally {
+    resetCaptcha()
+    pendingAction.value = null
+  }
+}
+
+async function signInOAuth(provider: OAuthProvider): Promise<void> {
   clearAuthMessage()
+  if (!oauthEnabled.value[provider]) {
+    const providerLabel = provider === 'github' ? 'GitHub' : 'Google'
+    authError.value = `${providerLabel} 登录未配置，请先在本地环境写入 OAuth client id / secret`
+    return
+  }
+
   pendingAction.value = provider
 
   try {
@@ -348,97 +446,191 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
         </UButton>
       </header>
 
-      <section class="grid flex-1 items-center gap-10 py-16 lg:grid-cols-[0.92fr_0.78fr]">
+      <section class="grid flex-1 items-center gap-10 py-12 lg:grid-cols-[0.9fr_0.78fr] lg:py-16">
         <div class="max-w-2xl">
           <p class="text-sm font-medium text-[#5f8d66]">
-            Vinea
+            Vinea secure access
           </p>
           <h1 class="mt-5 text-4xl font-semibold leading-tight tracking-normal text-[#974f3a] sm:text-5xl lg:text-6xl">
-            登录后继续让一句话长出整个项目
+            用邮箱验证码进入你的工作台
           </h1>
           <p class="mt-5 max-w-xl text-base leading-7 text-[#7f7166] sm:text-lg">
-            项目、模型配置和生成记录会保存在你的工作台里。
+            注册只需要邮箱、用户名和 6 位验证码；项目、模型配置和生成记录会保存在当前账户里。
           </p>
 
           <div class="mt-10 grid gap-4 sm:grid-cols-3">
             <div class="rounded-[10px] border border-white/70 bg-white/55 p-5 shadow-[0_12px_30px_rgba(93,63,45,0.12)] backdrop-blur-md">
               <div class="flex items-center gap-2 text-sm font-medium text-[#5f8d66]">
                 <span class="size-2 rounded-full bg-[#5f8d66]" />
-                Auth
+                Email OTP
               </div>
               <p class="mt-3 text-sm leading-6 text-[#5e4a3f]">
-                Supabase 会话
+                邮箱验证码
               </p>
             </div>
             <div class="rounded-[10px] border border-white/70 bg-white/55 p-5 shadow-[0_12px_30px_rgba(93,63,45,0.12)] backdrop-blur-md">
               <div class="flex items-center gap-2 text-sm font-medium text-[#974f3a]">
                 <span class="size-2 rounded-full bg-[#974f3a]" />
-                BYOK
+                OAuth
               </div>
               <p class="mt-3 text-sm leading-6 text-[#5e4a3f]">
-                自有模型密钥
+                GitHub / Google
               </p>
             </div>
             <div class="rounded-[10px] border border-white/70 bg-white/55 p-5 shadow-[0_12px_30px_rgba(93,63,45,0.12)] backdrop-blur-md">
               <div class="flex items-center gap-2 text-sm font-medium text-[#b66b50]">
                 <span class="size-2 rounded-full bg-[#b66b50]" />
-                Sync
+                Turnstile
               </div>
               <p class="mt-3 text-sm leading-6 text-[#5e4a3f]">
-                项目快照恢复
+                本地测试验证
               </p>
             </div>
           </div>
         </div>
 
-        <section class="rounded-[12px] border border-white/70 bg-white/75 p-6 shadow-[0_24px_60px_rgba(93,63,45,0.18)] backdrop-blur-md sm:p-7">
+        <section class="min-w-0 rounded-[12px] border border-white/70 bg-white/75 p-6 shadow-[0_24px_60px_rgba(93,63,45,0.18)] backdrop-blur-md sm:p-7">
           <div class="mb-6 flex items-start justify-between gap-4">
             <div>
               <h2 class="text-2xl font-semibold tracking-normal text-[#974f3a]">
-                登录 / 注册
+                邮箱安全入口
               </h2>
               <p class="mt-2 text-sm text-[#7f7166]">
-                继续进入 Vinea 工作台。
+                使用 6 位验证码注册或登录。
               </p>
             </div>
             <span class="hidden items-center gap-2 text-xs text-[#5f8d66] sm:flex">
               <span class="size-2 rounded-full bg-[#5f8d66]" />
-              安全入口
+              无密码
             </span>
           </div>
 
-          <form class="space-y-4" @submit.prevent="signInPassword">
+          <div class="grid grid-cols-2 gap-2 rounded-[12px] border border-[#eadbc9] bg-[#fff8ef]/70 p-1">
+            <button
+              type="button"
+              class="h-11 rounded-[10px] text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6f9a72]"
+              :class="activeMode === 'login'
+                ? 'bg-[#5f8d66] text-white shadow-[0_10px_22px_rgba(68,105,73,0.18)]'
+                : 'text-[#5e4a3f] hover:text-[#8f4e39]'"
+              @click="setMode('login')"
+            >
+              邮箱登录
+            </button>
+            <button
+              type="button"
+              class="h-11 rounded-[10px] text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6f9a72]"
+              :class="activeMode === 'signup'
+                ? 'bg-[#5f8d66] text-white shadow-[0_10px_22px_rgba(68,105,73,0.18)]'
+                : 'text-[#5e4a3f] hover:text-[#8f4e39]'"
+              @click="setMode('signup')"
+            >
+              注册账号
+            </button>
+          </div>
+
+          <form class="mt-5 space-y-4" @submit.prevent="verifyEmailCode(activeMode)">
             <UInput
-              v-model="email"
+              v-if="activeMode === 'login'"
+              v-model="loginEmail"
               icon="i-lucide-mail"
-              placeholder="邮箱"
+              placeholder="企业邮箱"
               type="email"
               size="xl"
               class="w-full"
               autocomplete="email"
             />
             <UInput
-              v-model="password"
-              icon="i-lucide-lock"
-              placeholder="密码"
-              type="password"
+              v-else
+              v-model="signupEmail"
+              icon="i-lucide-mail"
+              placeholder="企业邮箱"
+              type="email"
               size="xl"
               class="w-full"
-              autocomplete="current-password"
+              autocomplete="email"
             />
 
-            <div v-if="captchaEnabled" class="rounded-[8px] border border-[#dfd3c7] bg-[#fff8ef]/80 p-3">
-              <div id="cf-turnstile" class="min-h-8" />
+            <UInput
+              v-if="activeMode === 'signup'"
+              v-model="signupName"
+              icon="i-lucide-user-round"
+              placeholder="用户名"
+              type="text"
+              size="xl"
+              class="w-full"
+              autocomplete="name"
+              maxlength="40"
+            />
+
+            <div class="grid gap-2 sm:grid-cols-[1fr_auto]">
+              <UInput
+                v-if="activeMode === 'login'"
+                v-model="loginOtp"
+                icon="i-lucide-key-round"
+                placeholder="6 位邮箱验证码"
+                type="text"
+                inputmode="numeric"
+                size="xl"
+                class="w-full"
+                autocomplete="one-time-code"
+                maxlength="6"
+                @update:model-value="loginOtp = normalizeOtp(String($event ?? ''))"
+              />
+              <UInput
+                v-else
+                v-model="signupOtp"
+                icon="i-lucide-key-round"
+                placeholder="6 位邮箱验证码"
+                type="text"
+                inputmode="numeric"
+                size="xl"
+                class="w-full"
+                autocomplete="one-time-code"
+                maxlength="6"
+                @update:model-value="signupOtp = normalizeOtp(String($event ?? ''))"
+              />
+              <UButton
+                type="button"
+                icon="i-lucide-mail-check"
+                size="xl"
+                color="neutral"
+                variant="outline"
+                class="justify-center rounded-[10px] border-[#dfd3c7] px-4 text-[#5e4a3f] hover:text-[#8f4e39] sm:min-w-36"
+                :loading="pendingAction === `send-${activeMode}-code`"
+                :disabled="authBusy || resendSeconds > 0"
+                @click="sendEmailCode(activeMode)"
+              >
+                {{ sendActionLabel }}
+              </UButton>
+            </div>
+
+            <div class="rounded-[8px] border border-[#dfd3c7] bg-[#fff8ef]/80 p-3">
+              <div v-if="captchaEnabled" id="cf-turnstile" class="min-h-8" />
               <p
                 v-if="captchaStatusText"
-                class="mt-2 text-sm text-[#b45309]"
+                class="text-sm text-[#b45309]"
+                :class="{ 'mt-2': captchaEnabled }"
               >
                 {{ captchaStatusText }}
               </p>
             </div>
-            <p v-else class="rounded-[8px] border border-[#dfd3c7] bg-[#fff8ef]/80 px-3 py-2 text-sm text-[#7f7166]">
-              本地验证码已关闭，可以直接登录或注册
+
+            <p
+              v-if="isLocalDev"
+              class="rounded-[8px] border border-[#d7e8d5] bg-[#f4fbf2] px-3 py-2 text-sm text-[#4f7754]"
+            >
+              本地邮件验证码可在
+              <a
+                href="http://127.0.0.1:54324"
+                target="_blank"
+                rel="noreferrer"
+                class="font-medium underline underline-offset-4"
+              >
+                Mailpit
+              </a>
+              查看。
             </p>
+
             <p
               v-if="authConfigText"
               class="rounded-[8px] border border-[#fed7aa] bg-[#fff7ed] px-3 py-2 text-sm text-[#9a3412]"
@@ -462,45 +654,16 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
               {{ authInfo }}
             </p>
 
-            <div class="grid gap-2 sm:grid-cols-2">
-              <UButton
-                type="submit"
-                icon="i-lucide-log-in"
-                size="xl"
-                class="justify-center rounded-[10px] bg-[#5f8d66] text-white shadow-[0_12px_24px_rgba(68,105,73,0.2)] hover:bg-[#527f59]"
-                :loading="pendingAction === 'login'"
-                :disabled="authBusy"
-              >
-                登录
-              </UButton>
-              <UButton
-                type="button"
-                icon="i-lucide-user-plus"
-                size="xl"
-                color="neutral"
-                variant="outline"
-                class="justify-center rounded-[10px] border-[#dfd3c7] text-[#5e4a3f] hover:text-[#8f4e39]"
-                :loading="pendingAction === 'signup'"
-                :disabled="authBusy"
-                @click="signUpPassword"
-              >
-                注册
-              </UButton>
-            </div>
-
             <UButton
-              type="button"
+              type="submit"
+              icon="i-lucide-shield-check"
+              size="xl"
               block
-              icon="i-lucide-send"
-              size="lg"
-              color="neutral"
-              variant="ghost"
-              class="rounded-[10px] text-[#5e4a3f] hover:text-[#8f4e39]"
-              :loading="pendingAction === 'magic'"
+              class="justify-center rounded-[10px] bg-[#5f8d66] text-white shadow-[0_12px_24px_rgba(68,105,73,0.2)] hover:bg-[#527f59]"
+              :loading="pendingAction === `verify-${activeMode}`"
               :disabled="authBusy"
-              @click="signInMagic"
             >
-              发送邮箱魔法链接
+              {{ primaryActionLabel }}
             </UButton>
           </form>
 
@@ -532,6 +695,12 @@ async function signInOAuth(provider: 'github' | 'google'): Promise<void> {
               Google 登录
             </UButton>
           </div>
+          <p
+            v-if="oauthHintText"
+            class="mt-3 rounded-[8px] border border-[#eadbc9] bg-[#fff8ef]/80 px-3 py-2 text-sm text-[#7f7166]"
+          >
+            {{ oauthHintText }}
+          </p>
         </section>
       </section>
     </div>

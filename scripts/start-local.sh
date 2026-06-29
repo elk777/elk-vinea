@@ -44,6 +44,22 @@ get_env_value() {
   awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$file"
 }
 
+is_filled_env_value() {
+  local file="$1"
+  local key="$2"
+  local value
+  value="$(get_env_value "$file" "$key")"
+
+  [ -n "$value" ] || return 1
+  case "$value" in
+    \<*|changeme|CHANGE_ME|placeholder|PLACEHOLDER)
+      return 1
+      ;;
+  esac
+
+  return 0
+}
+
 set_env_value() {
   local file="$1"
   local key="$2"
@@ -142,8 +158,26 @@ fi
 
 if [ ! -f "$SUPABASE_ENV" ]; then
   set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_CAPTCHA_SECRET" "1x0000000000000000000000000000000AA"
+  set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID" ""
+  set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET" ""
+  set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID" ""
+  set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET" ""
   log "已创建 supabase/.env"
 fi
+
+if [ -z "$(get_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_CAPTCHA_SECRET")" ]; then
+  set_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_CAPTCHA_SECRET" "1x0000000000000000000000000000000AA"
+fi
+
+for oauth_key in \
+  SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID \
+  SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET \
+  SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID \
+  SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET; do
+  if ! grep -q "^${oauth_key}=" "$SUPABASE_ENV"; then
+    set_env_value "$SUPABASE_ENV" "$oauth_key" ""
+  fi
+done
 
 if [ -z "$(get_env_value "$WEB_ENV" "MASTER_ENCRYPTION_KEY")" ]; then
   set_env_value "$WEB_ENV" "MASTER_ENCRYPTION_KEY" "$(random_hex_32)"
@@ -177,8 +211,26 @@ else
   log "已同步 Supabase URL / anon key / service role key 到 apps/web/.env"
 fi
 
-set_env_value "$WEB_ENV" "NUXT_PUBLIC_TURNSTILE_SITE_KEY" ""
-log "本地验证码已关闭（生产环境再配置 Turnstile）"
+set_env_value "$WEB_ENV" "NUXT_PUBLIC_TURNSTILE_SITE_KEY" "1x00000000000000000000AA"
+log "本地验证码已开启（Cloudflare Turnstile 测试 key）"
+
+if is_filled_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID" \
+  && is_filled_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET"; then
+  set_env_value "$WEB_ENV" "NUXT_PUBLIC_AUTH_GITHUB_ENABLED" "true"
+  log "GitHub OAuth 已配置"
+else
+  set_env_value "$WEB_ENV" "NUXT_PUBLIC_AUTH_GITHUB_ENABLED" "false"
+  warn "GitHub OAuth 未配置：请在 supabase/.env 写入 client id / secret"
+fi
+
+if is_filled_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID" \
+  && is_filled_env_value "$SUPABASE_ENV" "SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET"; then
+  set_env_value "$WEB_ENV" "NUXT_PUBLIC_AUTH_GOOGLE_ENABLED" "true"
+  log "Google OAuth 已配置"
+else
+  set_env_value "$WEB_ENV" "NUXT_PUBLIC_AUTH_GOOGLE_ENABLED" "false"
+  warn "Google OAuth 未配置：请在 supabase/.env 写入 client id / secret"
+fi
 
 log "启动 Nuxt： http://localhost:3000"
 exec pnpm --filter @elk/web dev

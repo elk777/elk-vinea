@@ -17,6 +17,8 @@ export default defineNuxtConfig({
     modelStubBaseUrl: process.env.MODEL_STUB_BASE_URL,
     public: {
       turnstileSiteKey: '',
+      authGithubEnabled: false,
+      authGoogleEnabled: false,
     },
   },
   nitro: {
