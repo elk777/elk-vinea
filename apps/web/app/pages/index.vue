@@ -47,9 +47,6 @@ async function startBuild(): Promise<void> {
           <NuxtLink class="transition hover:text-[#8f4e39]" to="/settings">
             模型
           </NuxtLink>
-          <NuxtLink class="transition hover:text-[#8f4e39]" to="/settings">
-            设置
-          </NuxtLink>
         </nav>
 
         <div class="flex items-center gap-3">
