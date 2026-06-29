@@ -7,7 +7,6 @@ const promptExamples = [
   '订阅后台',
   '运营数据看板',
 ]
-const primaryLabel = computed(() => (user.value ? '进入工作台' : '登录后生成'))
 
 function selectExample(example: string): void {
   prompt.value = example
@@ -53,17 +52,19 @@ async function startBuild(): Promise<void> {
           </NuxtLink>
         </nav>
 
-        <div class="flex items-center gap-4">
+        <div class="flex items-center gap-3">
           <UButton
+            v-if="user"
             color="neutral"
             variant="solid"
-            :icon="user ? 'i-lucide-folder-open' : 'i-lucide-lock-keyhole'"
+            icon="i-lucide-folder-open"
             trailing-icon="i-lucide-leaf"
             class="rounded-[12px] bg-[#6f9a72] px-5 py-2.5 text-white shadow-[0_12px_28px_rgba(68,105,73,0.28)] hover:bg-[#5f8963]"
-            :to="user ? '/projects' : '/login'"
+            to="/projects"
           >
-            {{ primaryLabel }}
+            进入工作台
           </UButton>
+          <UserAccountMenu />
         </div>
       </header>
 

@@ -153,7 +153,7 @@ async function openProject(project: ProjectListItem): Promise<void> {
           </NuxtLink>
         </nav>
 
-        <div class="flex items-center gap-5">
+        <div class="flex items-center gap-3 sm:gap-5">
           <span class="hidden items-center gap-2 text-xs text-[#5f8d66] sm:flex">
             <span class="size-2 rounded-full bg-[#5f8d66]" />
             BYOK 正常
@@ -165,8 +165,9 @@ async function openProject(project: ProjectListItem): Promise<void> {
             class="rounded-[12px] bg-[#6f9a72] px-5 py-2.5 text-white shadow-[0_12px_28px_rgba(68,105,73,0.28)] hover:bg-[#5f8963]"
             @click="focusPrompt"
           >
-            进入工作台
+            新建项目
           </UButton>
+          <UserAccountMenu />
         </div>
       </header>
 
