@@ -142,6 +142,9 @@ async function openProject(project: ProjectListItem): Promise<void> {
           <NuxtLink class="transition hover:text-[#8f4e39]" to="/projects">
             项目
           </NuxtLink>
+          <NuxtLink class="transition hover:text-[#8f4e39]" to="/templates">
+            模板
+          </NuxtLink>
           <NuxtLink class="transition hover:text-[#8f4e39]" to="/settings">
             模型
           </NuxtLink>

@@ -8,7 +8,7 @@ export default defineNuxtConfig({
     provider: 'local',
   },
   supabase: {
-    redirectOptions: { login: '/login', callback: '/confirm', exclude: ['/'] },
+    redirectOptions: { login: '/login', callback: '/confirm', exclude: ['/', '/templates'] },
   },
   runtimeConfig: {
     masterEncryptionKey: process.env.MASTER_ENCRYPTION_KEY,
