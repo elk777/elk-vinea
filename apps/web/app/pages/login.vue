@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { enterpriseEmailValidationError } from '../utils/enterpriseEmail'
+
 interface TurnstileApi {
   render: (el: string, opts: Record<string, unknown>) => string
   reset: (id?: string) => void
@@ -228,12 +230,9 @@ function validateEmail(value: string): boolean {
     return false
   }
 
-  if (!value) {
-    authError.value = '请先填写邮箱'
-    return false
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-    authError.value = '请输入有效的邮箱地址'
+  const error = enterpriseEmailValidationError(value)
+  if (error) {
+    authError.value = error
     return false
   }
   return true
@@ -549,6 +548,10 @@ async function signInOAuth(provider: OAuthProvider): Promise<void> {
               class="w-full"
               autocomplete="email"
             />
+            <p class="flex items-center gap-2 rounded-[8px] border border-[#eadbc9] bg-[#fff8ef]/70 px-3 py-2 text-sm leading-5 text-[#7f7166]">
+              <UIcon name="i-lucide-building-2" class="size-4 shrink-0 text-[#5f8d66]" />
+              请使用公司域名邮箱，不支持 QQ、163、Gmail 等个人邮箱。
+            </p>
 
             <UInput
               v-if="activeMode === 'signup'"
