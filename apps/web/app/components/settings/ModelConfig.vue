@@ -157,12 +157,18 @@ function selectProtocol(value: ProtocolOption['value']): void {
 }
 
 function readError(error: unknown, fallback: string): string {
-  if (error instanceof Error) return error.message
   if (error && typeof error === 'object') {
-    const data = error as { statusMessage?: unknown; message?: unknown }
+    const data = error as {
+      data?: { message?: unknown; statusMessage?: unknown }
+      statusMessage?: unknown
+      message?: unknown
+    }
+    if (typeof data.data?.message === 'string') return data.data.message
+    if (typeof data.data?.statusMessage === 'string') return data.data.statusMessage
     if (typeof data.statusMessage === 'string') return data.statusMessage
     if (typeof data.message === 'string') return data.message
   }
+  if (error instanceof Error) return error.message
   return fallback
 }
 

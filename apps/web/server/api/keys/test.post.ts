@@ -20,9 +20,11 @@ export default defineEventHandler(async (event) => {
     authMethod: body.auth_method,
   }))
   if (!result.ok) {
+    const message = `模型测试失败：${result.error}`
     throw createError({
       statusCode: 400,
-      statusMessage: `模型测试失败：${result.error}`,
+      statusMessage: 'Model test failed',
+      data: { message },
     })
   }
 

@@ -63,9 +63,11 @@ export default defineEventHandler(async (event) => {
   })
   const probeResult = await testModelConfig(probe)
   if (!probeResult.ok) {
+    const message = `key 验证失败：${probeResult.error}`
     throw createError({
       statusCode: 400,
-      statusMessage: `key 验证失败：${probeResult.error}`,
+      statusMessage: 'Model key validation failed',
+      data: { message },
     })
   }
 
