@@ -1,6 +1,6 @@
 import { modelConfigTestRequestSchema } from '@elk/shared-schema'
-import { buildProviderConfig, isCompatibleProvider } from '~~/server/utils/model-provider'
-import { testModelConfig } from '~~/server/utils/model-test'
+import { isCompatibleProvider } from '~~/server/utils/model-provider'
+import { validateModelConfig } from '~~/server/utils/model-validation'
 import { assertSafeBaseUrl } from '~~/server/utils/ssrf'
 import { requireUser } from '~~/server/utils/supabase'
 
@@ -12,13 +12,13 @@ export default defineEventHandler(async (event) => {
   const baseUrl = isCompatibleProvider(body.provider) ? body.base_url : undefined
   if (baseUrl) assertSafeBaseUrl(baseUrl)
 
-  const result = await testModelConfig(buildProviderConfig({
+  const result = await validateModelConfig({
     provider: body.provider,
     apiKey: body.api_key,
     model: body.default_model,
     baseUrl,
     authMethod: body.auth_method,
-  }))
+  })
   if (!result.ok) {
     const message = `模型测试失败：${result.error}`
     throw createError({
@@ -28,5 +28,9 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  return { ok: true }
+  return {
+    ok: true,
+    provider: result.provider,
+    auth_method: result.authMethod,
+  }
 })

@@ -46,6 +46,7 @@ const deletingId = shallowRef('')
 const errorMessage = shallowRef('')
 const infoMessage = shallowRef('')
 const probeResult = shallowRef<ModelProbeResponse | null>(null)
+const preserveModelOnProviderChange = shallowRef(false)
 
 const protocolOptions: ProtocolOption[] = [
   { value: 'auto', title: '自动识别', caption: '先探测协议' },
@@ -104,11 +105,22 @@ const authMethodHint = computed(() => {
   return 'OpenAI Chat 默认使用 Authorization Bearer。'
 })
 
-watch(provider, (value) => {
-  if (!model.value || !(RECOMMENDED_MODELS[value] ?? []).includes(model.value)) {
+watch(provider, (value, oldValue) => {
+  if (preserveModelOnProviderChange.value) {
+    preserveModelOnProviderChange.value = false
+    return
+  }
+  const previousRecommendedModels = oldValue ? RECOMMENDED_MODELS[oldValue] ?? [] : []
+  if (!model.value || previousRecommendedModels.includes(model.value)) {
     model.value = RECOMMENDED_MODELS[value]?.[0] ?? ''
   }
 })
+
+function setProviderAndKeepModel(value: Provider): void {
+  if (provider.value === value) return
+  preserveModelOnProviderChange.value = true
+  provider.value = value
+}
 
 function labelProvider(value: Provider): string {
   if (value === 'openai') return 'OpenAI'
@@ -180,7 +192,7 @@ function configSubtitle(config: ModelConfigPublic): string {
 
 function selectConfig(config: ModelConfigPublic): void {
   selectedConfigId.value = config.id
-  provider.value = config.provider
+  setProviderAndKeepModel(config.provider)
   providerHint.value = config.provider
   authMethod.value = config.auth_method ?? defaultAuthMethod(config.provider)
   displayName.value = config.display_name ?? ''
@@ -249,7 +261,7 @@ async function onProbe(): Promise<void> {
       probe_model: model.value.trim() || undefined,
     })
     probeResult.value = result
-    provider.value = result.provider
+    setProviderAndKeepModel(result.provider)
     authMethod.value = result.auth_method
     baseUrl.value = result.base_url ?? baseUrl.value.trim()
     if (result.models[0]) model.value = result.models[0].id
@@ -296,8 +308,16 @@ async function onTest(): Promise<void> {
 
   testing.value = true
   try {
-    await modelConfigs.test(body)
-    infoMessage.value = '模型测试通过，可以保存。'
+    const result = await modelConfigs.test(body)
+    if (result.provider && result.provider !== provider.value) {
+      setProviderAndKeepModel(result.provider)
+      providerHint.value = result.provider
+      authMethod.value = result.auth_method ?? defaultAuthMethod(result.provider)
+      probeResult.value = null
+      infoMessage.value = `模型测试通过，已自动校正为 ${labelProvider(result.provider)}。`
+    } else {
+      infoMessage.value = '模型测试通过，可以保存。'
+    }
   } catch (error) {
     errorMessage.value = readError(error, '模型测试失败')
   } finally {

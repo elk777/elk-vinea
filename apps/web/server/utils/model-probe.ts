@@ -184,7 +184,7 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
   const openAiCapabilities = ['chat', 'stream', 'json', 'tools']
   const anthropicCapabilities = ['messages', 'stream', 'tools']
 
-  function addOpenAi(provider: Extract<Provider, 'openai' | 'openai-compatible'>, endpoints: EndpointCandidate[]): void {
+  function addOpenAiModels(provider: Extract<Provider, 'openai' | 'openai-compatible'>, endpoints: EndpointCandidate[]): void {
     addModelListCandidates(candidates, {
       provider,
       endpoints,
@@ -192,6 +192,9 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
       authMethod: options.authMethod,
       capabilities: openAiCapabilities,
     })
+  }
+
+  function addOpenAiChat(provider: Extract<Provider, 'openai' | 'openai-compatible'>, endpoints: EndpointCandidate[]): void {
     addChatTestCandidates(candidates, {
       provider,
       endpoints: endpoints.map((endpoint) => ({
@@ -205,7 +208,7 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
     })
   }
 
-  function addAnthropic(provider: Extract<Provider, 'anthropic' | 'anthropic-compatible'>, endpoints: EndpointCandidate[]): void {
+  function addAnthropicModels(provider: Extract<Provider, 'anthropic' | 'anthropic-compatible'>, endpoints: EndpointCandidate[]): void {
     addModelListCandidates(candidates, {
       provider,
       endpoints,
@@ -213,6 +216,9 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
       authMethod: options.authMethod,
       capabilities: anthropicCapabilities,
     })
+  }
+
+  function addAnthropicChat(provider: Extract<Provider, 'anthropic' | 'anthropic-compatible'>, endpoints: EndpointCandidate[]): void {
     addChatTestCandidates(candidates, {
       provider,
       endpoints: endpoints.map((endpoint) => ({
@@ -226,28 +232,49 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
     })
   }
 
+  const shouldVerifyModel = !!options.probeModel?.trim()
+
   if (options.providerHint === 'auto') {
     if (baseUrl) {
-      addOpenAi('openai-compatible', endpointCandidates(baseUrl, 'models'))
-      addAnthropic('anthropic-compatible', endpointCandidates(baseUrl, 'models'))
+      const endpoints = endpointCandidates(baseUrl, 'models')
+      if (shouldVerifyModel) {
+        addOpenAiChat('openai-compatible', endpoints)
+        addAnthropicChat('anthropic-compatible', endpoints)
+      }
+      addOpenAiModels('openai-compatible', endpoints)
+      addAnthropicModels('anthropic-compatible', endpoints)
     } else {
-      addOpenAi('openai', [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }])
-      addAnthropic('anthropic', [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }])
+      const openAiEndpoints = [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }]
+      const anthropicEndpoints = [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }]
+      if (shouldVerifyModel) {
+        addOpenAiChat('openai', openAiEndpoints)
+        addAnthropicChat('anthropic', anthropicEndpoints)
+      }
+      addOpenAiModels('openai', openAiEndpoints)
+      addAnthropicModels('anthropic', anthropicEndpoints)
     }
     return candidates
   }
 
   if (options.providerHint === 'openai') {
-    addOpenAi('openai', [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }])
+    const endpoints = [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }]
+    if (shouldVerifyModel) addOpenAiChat('openai', endpoints)
+    addOpenAiModels('openai', endpoints)
   }
   if (options.providerHint === 'anthropic') {
-    addAnthropic('anthropic', [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }])
+    const endpoints = [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }]
+    if (shouldVerifyModel) addAnthropicChat('anthropic', endpoints)
+    addAnthropicModels('anthropic', endpoints)
   }
   if (options.providerHint === 'openai-compatible' && baseUrl) {
-    addOpenAi('openai-compatible', endpointCandidates(baseUrl, 'models'))
+    const endpoints = endpointCandidates(baseUrl, 'models')
+    if (shouldVerifyModel) addOpenAiChat('openai-compatible', endpoints)
+    addOpenAiModels('openai-compatible', endpoints)
   }
   if (options.providerHint === 'anthropic-compatible' && baseUrl) {
-    addAnthropic('anthropic-compatible', endpointCandidates(baseUrl, 'models'))
+    const endpoints = endpointCandidates(baseUrl, 'models')
+    if (shouldVerifyModel) addAnthropicChat('anthropic-compatible', endpoints)
+    addAnthropicModels('anthropic-compatible', endpoints)
   }
   return candidates
 }

@@ -87,7 +87,7 @@ describe('probeModelEndpoint', () => {
     })
   })
 
-  it('Anthropic compatible 模型列表不可用时用 Messages 真实请求兜底', async () => {
+  it('自动识别传入模型时优先验证真实生成接口，避免被 OpenAI 模型列表误判', async () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
@@ -96,6 +96,34 @@ describe('probeModelEndpoint', () => {
         id: 'msg_1',
         content: [{ type: 'text', text: 'ok' }],
       })))
+
+    const result = await probeModelEndpoint({
+      providerHint: 'auto',
+      baseUrl: 'https://fufu.example.com/anthropic',
+      apiKey: 'sk-ant-test-123456',
+      authMethod: 'bearer',
+      probeModel: 'mimo-v2.5-pro',
+      fetchImpl,
+    })
+
+    expect(result.provider).toBe('anthropic-compatible')
+    expect(result.auth_method).toBe('bearer')
+    expect(result.probe_source).toBe('chat-test')
+    expect(fetchImpl).not.toHaveBeenCalledWith(
+      'https://fufu.example.com/anthropic/models',
+      expect.anything(),
+    )
+    expect(fetchImpl).toHaveBeenLastCalledWith(
+      'https://fufu.example.com/anthropic/messages',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('Anthropic compatible 模型列表不可用时用 Messages 真实请求兜底', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      id: 'msg_1',
+      content: [{ type: 'text', text: 'ok' }],
+    })))
 
     const result = await probeModelEndpoint({
       providerHint: 'anthropic-compatible',
@@ -129,8 +157,6 @@ describe('probeModelEndpoint', () => {
   it('Messages 兜底在 /v1 路径成功时返回可保存的版本化 Base URL', async () => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
-      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
       .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'msg_2' })))
 

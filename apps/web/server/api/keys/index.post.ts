@@ -2,8 +2,8 @@ import { serverSupabaseClient } from '#supabase/server'
 import { createModelConfigRequestSchema, modelConfigPublicSchema } from '@elk/shared-schema'
 import type { ModelConfigPublic } from '@elk/shared-schema'
 import { encryptSecret, maskKey } from '~~/server/utils/crypto'
-import { buildProviderConfig, defaultModelAuthMethod, isCompatibleProvider } from '~~/server/utils/model-provider'
-import { testModelConfig } from '~~/server/utils/model-test'
+import { defaultModelAuthMethod, isCompatibleProvider } from '~~/server/utils/model-provider'
+import { validateModelConfig } from '~~/server/utils/model-validation'
 import { requireUser } from '~~/server/utils/supabase'
 import { assertSafeBaseUrl } from '~~/server/utils/ssrf'
 
@@ -54,16 +54,15 @@ export default defineEventHandler(async (event) => {
   const authMethod = body.auth_method ?? defaultModelAuthMethod(body.provider)
   if (baseUrl) assertSafeBaseUrl(baseUrl)
 
-  const probe = buildProviderConfig({
+  const validation = await validateModelConfig({
     provider: body.provider,
     apiKey: body.api_key,
     model: body.default_model,
     baseUrl,
     authMethod,
   })
-  const probeResult = await testModelConfig(probe)
-  if (!probeResult.ok) {
-    const message = `key 验证失败：${probeResult.error}`
+  if (!validation.ok) {
+    const message = `key 验证失败：${validation.error}`
     throw createError({
       statusCode: 400,
       statusMessage: 'Model key validation failed',
@@ -85,10 +84,10 @@ export default defineEventHandler(async (event) => {
 
   const { data, error } = await configsTable.insert({
     user_id: user.id,
-    provider: body.provider,
+    provider: validation.provider,
     display_name: body.display_name ?? null,
     base_url: baseUrl ?? null,
-    auth_method: authMethod,
+    auth_method: validation.authMethod,
     default_model: body.default_model,
     api_key_ciphertext: encryptSecret(body.api_key, masterKey),
     is_default: body.is_default ?? false,
