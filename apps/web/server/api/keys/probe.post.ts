@@ -14,6 +14,8 @@ export default defineEventHandler(async (event) => {
     providerHint: body.provider_hint,
     apiKey: body.api_key,
     baseUrl: body.base_url,
+    authMethod: body.auth_method,
+    probeModel: body.probe_model,
   })
 
   return modelProbeResponseSchema.parse(result)

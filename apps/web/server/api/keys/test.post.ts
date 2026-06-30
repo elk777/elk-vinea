@@ -17,6 +17,7 @@ export default defineEventHandler(async (event) => {
     apiKey: body.api_key,
     model: body.default_model,
     baseUrl,
+    authMethod: body.auth_method,
   }))
   if (!result.ok) {
     throw createError({

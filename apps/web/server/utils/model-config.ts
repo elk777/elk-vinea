@@ -1,6 +1,7 @@
 import type { ProviderConfig } from '@elk/agent-core'
-import type { Provider } from '@elk/shared-schema'
+import type { ModelAuthMethod, Provider } from '@elk/shared-schema'
 import { decryptSecret } from './crypto'
+import { defaultModelAuthMethod } from './model-provider'
 
 interface SupabaseError {
   message: string
@@ -9,6 +10,7 @@ interface SupabaseError {
 interface ModelConfigRow {
   provider: Provider
   base_url: string | null
+  auth_method: ModelAuthMethod | null
   default_model: string
   api_key_ciphertext: string
   user_id: string
@@ -39,6 +41,7 @@ function isModelConfigRow(value: unknown): value is ModelConfigRow {
     && typeof row.api_key_ciphertext === 'string'
     && typeof row.user_id === 'string'
     && (row.base_url == null || typeof row.base_url === 'string')
+    && (row.auth_method == null || row.auth_method === 'api-key' || row.auth_method === 'bearer')
   )
 }
 
@@ -50,7 +53,7 @@ export async function loadAndDecryptModelConfig(
   const configsTable = (client as ModelConfigClient)
     .from('user_model_configs')
   const { data, error } = await configsTable
-    .select('provider,base_url,default_model,api_key_ciphertext,user_id')
+    .select('provider,base_url,auth_method,default_model,api_key_ciphertext,user_id')
     .eq('id', modelConfigId)
     .eq('user_id', userId)
     .single()
@@ -89,6 +92,7 @@ export async function loadAndDecryptModelConfig(
         apiKey,
         baseUrl: data.base_url,
         model: data.default_model,
+        authMethod: data.auth_method ?? defaultModelAuthMethod(data.provider),
       }
   }
 }

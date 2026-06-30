@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RECOMMENDED_MODELS } from '@elk/agent-core'
 import type {
+  ModelAuthMethod,
   ModelConfigPublic,
   ModelProbeItem,
   ModelProbeResponse,
@@ -15,6 +16,13 @@ interface ProtocolOption {
   disabled?: boolean
 }
 
+interface AuthMethodOption {
+  value: ModelAuthMethod
+  title: string
+  caption: string
+  disabled?: boolean
+}
+
 const modelConfigs = useModelConfigs()
 const store = useWorkspaceStore()
 const toast = useToast()
@@ -23,6 +31,7 @@ const configs = ref<ModelConfigPublic[]>([])
 const selectedConfigId = shallowRef('')
 const providerHint = shallowRef<ModelProviderHint>('auto')
 const provider = shallowRef<Provider>('openai-compatible')
+const authMethod = shallowRef<ModelAuthMethod>('bearer')
 const displayName = shallowRef('')
 const baseUrl = shallowRef('')
 const model = shallowRef(RECOMMENDED_MODELS['openai-compatible'][0] ?? '')
@@ -40,8 +49,8 @@ const probeResult = shallowRef<ModelProbeResponse | null>(null)
 
 const protocolOptions: ProtocolOption[] = [
   { value: 'auto', title: '自动识别', caption: '先探测协议' },
-  { value: 'openai-compatible', title: 'OpenAI 兼容', caption: '/v1/models' },
-  { value: 'anthropic-compatible', title: 'Anthropic 兼容', caption: '/v1/models' },
+  { value: 'openai-compatible', title: 'OpenAI Chat', caption: '兼容 /chat/completions' },
+  { value: 'anthropic-compatible', title: 'Anthropic Messages', caption: '原生 /messages' },
   { value: 'openai', title: 'OpenAI 官方', caption: 'api.openai.com' },
   { value: 'anthropic', title: 'Anthropic 官方', caption: 'api.anthropic.com' },
   { value: 'gemini', title: 'Gemini', caption: '后续支持', disabled: true },
@@ -49,6 +58,24 @@ const protocolOptions: ProtocolOption[] = [
 
 const compatibleProviders = new Set<Provider>(['openai-compatible', 'anthropic-compatible'])
 const selectedConfig = computed(() => configs.value.find((config) => config.id === selectedConfigId.value) ?? null)
+const authMethodOptions = computed<AuthMethodOption[]>(() => {
+  if (provider.value === 'anthropic-compatible') {
+    return [
+      { value: 'bearer', title: 'ANTHROPIC_AUTH_TOKEN', caption: 'Authorization: Bearer' },
+      { value: 'api-key', title: 'ANTHROPIC_API_KEY', caption: 'x-api-key' },
+    ]
+  }
+
+  if (provider.value === 'anthropic') {
+    return [
+      { value: 'api-key', title: 'ANTHROPIC_API_KEY', caption: 'x-api-key' },
+    ]
+  }
+
+  return [
+    { value: 'bearer', title: 'Authorization Bearer', caption: 'OpenAI 默认' },
+  ]
+})
 const modelItems = computed<ModelProbeItem[]>(() => {
   const probed = probeResult.value?.models ?? []
   if (probed.length > 0) return probed
@@ -63,7 +90,18 @@ const probeSummary = computed(() => {
     count: String(probeResult.value.models.length),
     latency: `${probeResult.value.latency_ms} ms`,
     capabilities: probeResult.value.capabilities,
+    source: probeResult.value.probe_source === 'chat-test' ? '真实请求' : '模型列表',
+    auth: labelAuthMethod(probeResult.value.auth_method, probeResult.value.provider),
   }
+})
+const authMethodHint = computed(() => {
+  if (provider.value === 'anthropic-compatible') {
+    return 'Anthropic Messages 公益站通常使用 ANTHROPIC_AUTH_TOKEN。'
+  }
+  if (provider.value === 'anthropic') {
+    return 'Anthropic 官方通常使用 ANTHROPIC_API_KEY。'
+  }
+  return 'OpenAI Chat 默认使用 Authorization Bearer。'
 })
 
 watch(provider, (value) => {
@@ -75,8 +113,23 @@ watch(provider, (value) => {
 function labelProvider(value: Provider): string {
   if (value === 'openai') return 'OpenAI'
   if (value === 'anthropic') return 'Anthropic'
-  if (value === 'openai-compatible') return 'OpenAI compatible'
-  return 'Anthropic compatible'
+  if (value === 'openai-compatible') return 'OpenAI Chat'
+  return 'Anthropic Messages'
+}
+
+function defaultAuthMethod(value: Provider): ModelAuthMethod {
+  if (value === 'anthropic') return 'api-key'
+  return 'bearer'
+}
+
+function labelAuthMethod(value: ModelAuthMethod, targetProvider = provider.value): string {
+  if (targetProvider === 'anthropic-compatible') {
+    return value === 'bearer' ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY'
+  }
+  if (targetProvider === 'anthropic') {
+    return value === 'api-key' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN'
+  }
+  return 'Authorization Bearer'
 }
 
 function providerDotClass(value: Provider): string {
@@ -97,7 +150,10 @@ function selectProtocol(value: ProtocolOption['value']): void {
   probeResult.value = null
   infoMessage.value = ''
   errorMessage.value = ''
-  if (value !== 'auto') provider.value = value as Provider
+  if (value !== 'auto') {
+    provider.value = value as Provider
+    authMethod.value = defaultAuthMethod(provider.value)
+  }
 }
 
 function readError(error: unknown, fallback: string): string {
@@ -112,13 +168,15 @@ function readError(error: unknown, fallback: string): string {
 
 function configSubtitle(config: ModelConfigPublic): string {
   const modelName = config.default_model ?? '未选择模型'
-  return `${labelProvider(config.provider)} · ${modelName} · ${config.api_key_masked}`
+  const configAuthMethod = config.auth_method ?? defaultAuthMethod(config.provider)
+  return `${labelProvider(config.provider)} · ${labelAuthMethod(configAuthMethod, config.provider)} · ${modelName} · ${config.api_key_masked}`
 }
 
 function selectConfig(config: ModelConfigPublic): void {
   selectedConfigId.value = config.id
   provider.value = config.provider
   providerHint.value = config.provider
+  authMethod.value = config.auth_method ?? defaultAuthMethod(config.provider)
   displayName.value = config.display_name ?? ''
   baseUrl.value = config.base_url ?? ''
   model.value = config.default_model ?? RECOMMENDED_MODELS[config.provider]?.[0] ?? ''
@@ -133,6 +191,7 @@ function newConfig(): void {
   selectedConfigId.value = ''
   providerHint.value = 'auto'
   provider.value = 'openai-compatible'
+  authMethod.value = 'bearer'
   displayName.value = ''
   baseUrl.value = ''
   model.value = RECOMMENDED_MODELS['openai-compatible'][0] ?? ''
@@ -180,13 +239,18 @@ async function onProbe(): Promise<void> {
       provider_hint: providerHint.value,
       base_url: baseUrl.value.trim() || undefined,
       api_key: apiKey.value.trim(),
+      auth_method: authMethod.value,
+      probe_model: model.value.trim() || undefined,
     })
     probeResult.value = result
     provider.value = result.provider
+    authMethod.value = result.auth_method
     baseUrl.value = result.base_url ?? baseUrl.value.trim()
     if (result.models[0]) model.value = result.models[0].id
     manualModel.value = false
-    infoMessage.value = `已识别为 ${labelProvider(result.provider)}，拉取到 ${result.models.length} 个模型。`
+    infoMessage.value = result.probe_source === 'chat-test'
+      ? `${labelProvider(result.provider)} 真实请求连通，已使用 ${result.models[0]?.id ?? '当前模型'}。`
+      : `已识别为 ${labelProvider(result.provider)}，拉取到 ${result.models.length} 个模型。`
   } catch (error) {
     errorMessage.value = readError(error, '模型拉取失败')
   } finally {
@@ -208,6 +272,7 @@ function buildConfigBody() {
     base_url: compatibleProviders.has(provider.value) ? baseUrl.value.trim() : undefined,
     default_model: selectedModel,
     api_key: apiKey.value.trim(),
+    auth_method: authMethod.value,
     is_default: isDefault.value,
   }
 }
@@ -396,6 +461,31 @@ onMounted(() => {
           </template>
         </UFormField>
 
+        <UFormField label="认证字段" class="xl:col-span-2">
+          <div class="grid gap-2 sm:grid-cols-2">
+            <button
+              v-for="option in authMethodOptions"
+              :key="option.value"
+              type="button"
+              class="min-h-16 rounded-[8px] border px-4 py-3 text-left transition"
+              :class="[
+                option.value === authMethod
+                  ? 'border-[#83b996] bg-[#f7fbf8] text-[#244835] shadow-[inset_4px_0_0_#4f8f65]'
+                  : 'border-[#d8e1e8] bg-white text-[#526174] hover:border-[#8fc1a0]',
+                option.disabled ? 'cursor-not-allowed opacity-50' : '',
+              ]"
+              :disabled="option.disabled"
+              @click="authMethod = option.value"
+            >
+              <span class="block text-sm font-semibold">{{ option.title }}</span>
+              <span class="mt-1 block text-xs text-[#7d8a9a]">{{ option.caption }}</span>
+            </button>
+          </div>
+          <p class="mt-2 text-xs leading-5 text-[#667487]">
+            {{ authMethodHint }}
+          </p>
+        </UFormField>
+
         <UFormField
           v-if="canUseBaseUrl"
           label="Base URL"
@@ -513,6 +603,14 @@ onMounted(() => {
             <div class="flex justify-between gap-4">
               <dt class="text-[#526174]">协议</dt>
               <dd class="font-semibold text-[#1f5132]">{{ probeSummary?.protocol || providerLabel }}</dd>
+            </div>
+            <div class="flex justify-between gap-4">
+              <dt class="text-[#526174]">认证</dt>
+              <dd class="font-semibold text-[#1f5132]">{{ probeSummary?.auth || labelAuthMethod(authMethod) }}</dd>
+            </div>
+            <div class="flex justify-between gap-4">
+              <dt class="text-[#526174]">来源</dt>
+              <dd class="font-semibold text-[#1f5132]">{{ probeSummary?.source || '-' }}</dd>
             </div>
             <div class="flex justify-between gap-4">
               <dt class="text-[#526174]">模型数</dt>

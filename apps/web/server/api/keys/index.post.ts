@@ -2,7 +2,7 @@ import { serverSupabaseClient } from '#supabase/server'
 import { createModelConfigRequestSchema, modelConfigPublicSchema } from '@elk/shared-schema'
 import type { ModelConfigPublic } from '@elk/shared-schema'
 import { encryptSecret, maskKey } from '~~/server/utils/crypto'
-import { buildProviderConfig, isCompatibleProvider } from '~~/server/utils/model-provider'
+import { buildProviderConfig, defaultModelAuthMethod, isCompatibleProvider } from '~~/server/utils/model-provider'
 import { testModelConfig } from '~~/server/utils/model-test'
 import { requireUser } from '~~/server/utils/supabase'
 import { assertSafeBaseUrl } from '~~/server/utils/ssrf'
@@ -16,6 +16,7 @@ interface ModelConfigInsertPayload {
   provider: ModelConfigPublic['provider']
   display_name: string | null
   base_url: string | null
+  auth_method: ModelConfigPublic['auth_method']
   default_model: string
   api_key_ciphertext: string
   is_default: boolean
@@ -26,12 +27,13 @@ interface ModelConfigInsertRow {
   provider: ModelConfigPublic['provider']
   display_name: string | null
   base_url: string | null
+  auth_method: ModelConfigPublic['auth_method']
   default_model: string | null
   is_default: boolean
 }
 
 interface ModelConfigInsertBuilder {
-  select(columns: 'id,provider,display_name,base_url,default_model,is_default'): {
+  select(columns: 'id,provider,display_name,base_url,auth_method,default_model,is_default'): {
     single(): Promise<{ data: ModelConfigInsertRow | null; error: SupabaseError | null }>
   }
 }
@@ -49,6 +51,7 @@ export default defineEventHandler(async (event) => {
     createModelConfigRequestSchema.parse(value))
 
   const baseUrl = isCompatibleProvider(body.provider) ? body.base_url : undefined
+  const authMethod = body.auth_method ?? defaultModelAuthMethod(body.provider)
   if (baseUrl) assertSafeBaseUrl(baseUrl)
 
   const probe = buildProviderConfig({
@@ -56,6 +59,7 @@ export default defineEventHandler(async (event) => {
     apiKey: body.api_key,
     model: body.default_model,
     baseUrl,
+    authMethod,
   })
   const probeResult = await testModelConfig(probe)
   if (!probeResult.ok) {
@@ -82,10 +86,11 @@ export default defineEventHandler(async (event) => {
     provider: body.provider,
     display_name: body.display_name ?? null,
     base_url: baseUrl ?? null,
+    auth_method: authMethod,
     default_model: body.default_model,
     api_key_ciphertext: encryptSecret(body.api_key, masterKey),
     is_default: body.is_default ?? false,
-  }).select('id,provider,display_name,base_url,default_model,is_default').single()
+  }).select('id,provider,display_name,base_url,auth_method,default_model,is_default').single()
 
   if (error) throw createError({ statusCode: 500, statusMessage: error.message })
   if (!data) throw createError({ statusCode: 500, statusMessage: '模型配置创建失败' })

@@ -11,6 +11,7 @@ create table public.user_model_configs (
   provider text check (provider in ('openai','anthropic','openai-compatible','anthropic-compatible')),
   display_name text,
   base_url text,
+  auth_method text check (auth_method in ('api-key','bearer')) default 'api-key',
   api_key_ciphertext text not null,
   default_model text,
   is_default boolean default false,

@@ -1,17 +1,35 @@
-import type { ModelProbeItem, ModelProbeResponse, ModelProviderHint, Provider } from '@elk/shared-schema'
+import type {
+  ModelAuthMethod,
+  ModelProbeItem,
+  ModelProbeResponse,
+  ModelProviderHint,
+  Provider,
+} from '@elk/shared-schema'
+
+type ProbeSource = ModelProbeResponse['probe_source']
 
 interface ProbeCandidate {
   provider: Provider
+  baseUrl: string | null
   url: string
-  headers: Record<string, string>
+  authMethod: ModelAuthMethod
   capabilities: string[]
+  source: ProbeSource
+  probeModel?: string
 }
 
 interface ProbeOptions {
   providerHint: ModelProviderHint
   apiKey: string
   baseUrl?: string
+  authMethod?: ModelAuthMethod
+  probeModel?: string
   fetchImpl?: typeof fetch
+}
+
+interface EndpointCandidate {
+  baseUrl: string
+  url: string
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -28,18 +46,57 @@ function uniqueModels(models: ModelProbeItem[]): ModelProbeItem[] {
   })
 }
 
-function openAiModelUrls(baseUrl: string): string[] {
+function endpointCandidates(baseUrl: string, path: 'models' | 'chat/completions' | 'messages'): EndpointCandidate[] {
   const normalized = normalizeBaseUrl(baseUrl)
-  const urls = [`${normalized}/models`]
-  if (!normalized.endsWith('/v1')) urls.push(`${normalized}/v1/models`)
-  return Array.from(new Set(urls))
+  const candidates: EndpointCandidate[] = [
+    { baseUrl: normalized, url: `${normalized}/${path}` },
+  ]
+  if (!normalized.endsWith('/v1')) {
+    const versionedBaseUrl = `${normalized}/v1`
+    candidates.push({ baseUrl: versionedBaseUrl, url: `${versionedBaseUrl}/${path}` })
+  }
+  return candidates
+}
+
+function openAiModelUrls(baseUrl: string): string[] {
+  return endpointCandidates(baseUrl, 'models').map((candidate) => candidate.url)
 }
 
 function anthropicModelUrls(baseUrl: string): string[] {
-  const normalized = normalizeBaseUrl(baseUrl)
-  const urls = [`${normalized}/models`]
-  if (!normalized.endsWith('/v1')) urls.push(`${normalized}/v1/models`)
-  return Array.from(new Set(urls))
+  return endpointCandidates(baseUrl, 'models').map((candidate) => candidate.url)
+}
+
+function openAiChatUrls(baseUrl: string): string[] {
+  return endpointCandidates(baseUrl, 'chat/completions').map((candidate) => candidate.url)
+}
+
+function anthropicMessageUrls(baseUrl: string): string[] {
+  return endpointCandidates(baseUrl, 'messages').map((candidate) => candidate.url)
+}
+
+function defaultAuthMethod(provider: Provider, requested?: ModelAuthMethod): ModelAuthMethod {
+  if (provider === 'openai' || provider === 'openai-compatible') return 'bearer'
+  if (provider === 'anthropic-compatible') return requested ?? 'bearer'
+  return requested ?? 'api-key'
+}
+
+function buildAuthHeaders(provider: Provider, apiKey: string, authMethod: ModelAuthMethod): Record<string, string> {
+  if (provider === 'openai' || provider === 'openai-compatible') {
+    return { Authorization: `Bearer ${apiKey}` }
+  }
+
+  const anthropicHeaders = { 'anthropic-version': '2023-06-01' }
+  if (authMethod === 'bearer') {
+    return {
+      ...anthropicHeaders,
+      Authorization: `Bearer ${apiKey}`,
+    }
+  }
+
+  return {
+    ...anthropicHeaders,
+    'x-api-key': apiKey,
+  }
 }
 
 function readOpenAiModels(payload: unknown): ModelProbeItem[] {
@@ -70,52 +127,128 @@ function readAnthropicModels(payload: unknown): ModelProbeItem[] {
   }))
 }
 
+function addModelListCandidates(
+  candidates: ProbeCandidate[],
+  input: {
+    provider: Provider
+    endpoints: EndpointCandidate[]
+    apiKey: string
+    authMethod?: ModelAuthMethod
+    capabilities: string[]
+  },
+): void {
+  const authMethod = defaultAuthMethod(input.provider, input.authMethod)
+  for (const endpoint of input.endpoints) {
+    candidates.push({
+      provider: input.provider,
+      baseUrl: input.provider === 'openai' || input.provider === 'anthropic' ? null : endpoint.baseUrl,
+      url: endpoint.url,
+      authMethod,
+      capabilities: input.capabilities,
+      source: 'model-list',
+    })
+  }
+}
+
+function addChatTestCandidates(
+  candidates: ProbeCandidate[],
+  input: {
+    provider: Provider
+    endpoints: EndpointCandidate[]
+    apiKey: string
+    authMethod?: ModelAuthMethod
+    probeModel?: string
+    capabilities: string[]
+  },
+): void {
+  if (!input.probeModel?.trim()) return
+
+  const authMethod = defaultAuthMethod(input.provider, input.authMethod)
+  for (const endpoint of input.endpoints) {
+    candidates.push({
+      provider: input.provider,
+      baseUrl: input.provider === 'openai' || input.provider === 'anthropic' ? null : endpoint.baseUrl,
+      url: endpoint.url,
+      authMethod,
+      capabilities: input.capabilities,
+      source: 'chat-test',
+      probeModel: input.probeModel.trim(),
+    })
+  }
+}
+
 function candidateList(options: ProbeOptions): ProbeCandidate[] {
   const baseUrl = options.baseUrl ? normalizeBaseUrl(options.baseUrl) : undefined
   const candidates: ProbeCandidate[] = []
 
-  function addOpenAi(provider: Extract<Provider, 'openai' | 'openai-compatible'>, urls: string[]): void {
-    for (const url of urls) {
-      candidates.push({
-        provider,
-        url,
-        headers: {
-          authorization: `Bearer ${options.apiKey}`,
-        },
-        capabilities: ['chat', 'stream', 'json', 'tools'],
-      })
-    }
+  const openAiCapabilities = ['chat', 'stream', 'json', 'tools']
+  const anthropicCapabilities = ['messages', 'stream', 'tools']
+
+  function addOpenAi(provider: Extract<Provider, 'openai' | 'openai-compatible'>, endpoints: EndpointCandidate[]): void {
+    addModelListCandidates(candidates, {
+      provider,
+      endpoints,
+      apiKey: options.apiKey,
+      authMethod: options.authMethod,
+      capabilities: openAiCapabilities,
+    })
+    addChatTestCandidates(candidates, {
+      provider,
+      endpoints: endpoints.map((endpoint) => ({
+        baseUrl: endpoint.baseUrl,
+        url: endpoint.url.replace(/\/models$/, '/chat/completions'),
+      })),
+      apiKey: options.apiKey,
+      authMethod: options.authMethod,
+      probeModel: options.probeModel,
+      capabilities: openAiCapabilities,
+    })
   }
 
-  function addAnthropic(provider: Extract<Provider, 'anthropic' | 'anthropic-compatible'>, urls: string[]): void {
-    for (const url of urls) {
-      candidates.push({
-        provider,
-        url,
-        headers: {
-          'x-api-key': options.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        capabilities: ['chat', 'stream', 'tools'],
-      })
-    }
+  function addAnthropic(provider: Extract<Provider, 'anthropic' | 'anthropic-compatible'>, endpoints: EndpointCandidate[]): void {
+    addModelListCandidates(candidates, {
+      provider,
+      endpoints,
+      apiKey: options.apiKey,
+      authMethod: options.authMethod,
+      capabilities: anthropicCapabilities,
+    })
+    addChatTestCandidates(candidates, {
+      provider,
+      endpoints: endpoints.map((endpoint) => ({
+        baseUrl: endpoint.baseUrl,
+        url: endpoint.url.replace(/\/models$/, '/messages'),
+      })),
+      apiKey: options.apiKey,
+      authMethod: options.authMethod,
+      probeModel: options.probeModel,
+      capabilities: anthropicCapabilities,
+    })
   }
 
   if (options.providerHint === 'auto') {
     if (baseUrl) {
-      addOpenAi('openai-compatible', openAiModelUrls(baseUrl))
-      addAnthropic('anthropic-compatible', anthropicModelUrls(baseUrl))
+      addOpenAi('openai-compatible', endpointCandidates(baseUrl, 'models'))
+      addAnthropic('anthropic-compatible', endpointCandidates(baseUrl, 'models'))
     } else {
-      addOpenAi('openai', ['https://api.openai.com/v1/models'])
-      addAnthropic('anthropic', ['https://api.anthropic.com/v1/models'])
+      addOpenAi('openai', [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }])
+      addAnthropic('anthropic', [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }])
     }
     return candidates
   }
 
-  if (options.providerHint === 'openai') addOpenAi('openai', ['https://api.openai.com/v1/models'])
-  if (options.providerHint === 'anthropic') addAnthropic('anthropic', ['https://api.anthropic.com/v1/models'])
-  if (options.providerHint === 'openai-compatible' && baseUrl) addOpenAi('openai-compatible', openAiModelUrls(baseUrl))
-  if (options.providerHint === 'anthropic-compatible' && baseUrl) addAnthropic('anthropic-compatible', anthropicModelUrls(baseUrl))
+  if (options.providerHint === 'openai') {
+    addOpenAi('openai', [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }])
+  }
+  if (options.providerHint === 'anthropic') {
+    addAnthropic('anthropic', [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }])
+  }
+  if (options.providerHint === 'openai-compatible' && baseUrl) {
+    addOpenAi('openai-compatible', endpointCandidates(baseUrl, 'models'))
+  }
+  if (options.providerHint === 'anthropic-compatible' && baseUrl) {
+    addAnthropic('anthropic-compatible', endpointCandidates(baseUrl, 'models'))
+  }
   return candidates
 }
 
@@ -125,11 +258,12 @@ function sanitizeProbeError(message: string, apiKey: string): string {
 
 async function requestModels(
   candidate: ProbeCandidate,
+  apiKey: string,
   fetchImpl: typeof fetch,
 ): Promise<ModelProbeItem[]> {
   const response = await fetchImpl(candidate.url, {
     method: 'GET',
-    headers: candidate.headers,
+    headers: buildAuthHeaders(candidate.provider, apiKey, candidate.authMethod),
     signal: AbortSignal.timeout(10_000),
   })
 
@@ -145,6 +279,51 @@ async function requestModels(
   return models
 }
 
+async function requestChatTest(
+  candidate: ProbeCandidate,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+): Promise<ModelProbeItem[]> {
+  const model = candidate.probeModel?.trim()
+  if (!model) throw new Error('缺少用于测试的模型 ID')
+
+  const isAnthropic = candidate.provider === 'anthropic' || candidate.provider === 'anthropic-compatible'
+  const response = await fetchImpl(candidate.url, {
+    method: 'POST',
+    headers: {
+      ...buildAuthHeaders(candidate.provider, apiKey, candidate.authMethod),
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(isAnthropic
+      ? {
+          model,
+          max_tokens: 1,
+          messages: [{ role: 'user', content: 'ping' }],
+        }
+      : {
+          model,
+          max_tokens: 1,
+          messages: [{ role: 'user', content: 'ping' }],
+        }),
+    signal: AbortSignal.timeout(15_000),
+  })
+
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText || '模型测试请求失败'}`)
+  }
+
+  return [{ id: model, display_name: `${model}（测试通过）` }]
+}
+
+async function requestCandidate(
+  candidate: ProbeCandidate,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+): Promise<ModelProbeItem[]> {
+  if (candidate.source === 'chat-test') return requestChatTest(candidate, apiKey, fetchImpl)
+  return requestModels(candidate, apiKey, fetchImpl)
+}
+
 export async function probeModelEndpoint(options: ProbeOptions): Promise<ModelProbeResponse> {
   const fetchImpl = options.fetchImpl ?? fetch
   const startedAt = Date.now()
@@ -156,25 +335,25 @@ export async function probeModelEndpoint(options: ProbeOptions): Promise<ModelPr
   const errors: string[] = []
   for (const candidate of candidates) {
     try {
-      const models = await requestModels(candidate, fetchImpl)
+      const models = await requestCandidate(candidate, options.apiKey, fetchImpl)
       return {
         provider: candidate.provider,
-        base_url: candidate.provider === 'openai' || candidate.provider === 'anthropic'
-          ? null
-          : normalizeBaseUrl(options.baseUrl ?? ''),
+        base_url: candidate.baseUrl,
+        auth_method: candidate.authMethod,
         models,
         capabilities: candidate.capabilities,
+        probe_source: candidate.source,
         latency_ms: Date.now() - startedAt,
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : '探测失败'
-      errors.push(`${candidate.provider}: ${sanitizeProbeError(message, options.apiKey)}`)
+      errors.push(`${candidate.provider}/${candidate.source}: ${sanitizeProbeError(message, options.apiKey)}`)
     }
   }
 
   throw createError({
     statusCode: 400,
-    statusMessage: errors[0] ? `模型拉取失败：${errors[0]}` : '模型拉取失败',
+    statusMessage: errors[0] ? `模型探测失败：${errors[0]}` : '模型探测失败',
   })
 }
 
@@ -183,4 +362,7 @@ export const modelProbeInternals = {
   readAnthropicModels,
   openAiModelUrls,
   anthropicModelUrls,
+  openAiChatUrls,
+  anthropicMessageUrls,
+  buildAuthHeaders,
 }

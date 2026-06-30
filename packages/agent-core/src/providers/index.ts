@@ -6,7 +6,13 @@ export type ProviderConfig =
   | { kind: 'openai'; apiKey: string; model: string }
   | { kind: 'anthropic'; apiKey: string; model: string }
   | { kind: 'openai-compatible'; apiKey: string; baseUrl: string; model: string }
-  | { kind: 'anthropic-compatible'; apiKey: string; baseUrl: string; model: string }
+  | {
+    kind: 'anthropic-compatible'
+    apiKey: string
+    baseUrl: string
+    model: string
+    authMethod?: 'api-key' | 'bearer'
+  }
 
 export function pickProvider(config: ProviderConfig): LanguageModel {
   switch (config.kind) {
@@ -23,6 +29,9 @@ export function pickProvider(config: ProviderConfig): LanguageModel {
       return createAnthropic({
         apiKey: config.apiKey,
         baseURL: config.baseUrl,
+        headers: config.authMethod === 'bearer'
+          ? { Authorization: `Bearer ${config.apiKey}` }
+          : undefined,
       })(config.model)
   }
 }

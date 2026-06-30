@@ -36,6 +36,17 @@ describe('pickProvider', () => {
     expect(model.modelId).toBe('claude-sonnet-4')
   })
 
+  it('anthropic-compatible 支持 Bearer 认证字段', () => {
+    const model = pickProvider({
+      kind: 'anthropic-compatible',
+      apiKey: 'sk-ant-token',
+      baseUrl: 'https://anthropic-proxy.example.com/v1',
+      model: 'mimo-v2.5-pro',
+      authMethod: 'bearer',
+    })
+    expect(model.modelId).toBe('mimo-v2.5-pro')
+  })
+
   it('推荐型号清单覆盖四类 provider', () => {
     expect(RECOMMENDED_MODELS.openai).toContain('gpt-5')
     expect(RECOMMENDED_MODELS.anthropic).toContain('claude-opus-4-7')

@@ -56,9 +56,11 @@ describe('probeModelEndpoint', () => {
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://proxy.example.com/v1/models',
       expect.objectContaining({
-        headers: expect.objectContaining({ authorization: 'Bearer sk-test-123456' }),
+        headers: expect.objectContaining({ Authorization: 'Bearer sk-test-123456' }),
       }),
     )
+    expect(result.auth_method).toBe('bearer')
+    expect(result.probe_source).toBe('model-list')
   })
 
   it('OpenAI compatible 失败后可回退 Anthropic compatible', async () => {
@@ -78,9 +80,73 @@ describe('probeModelEndpoint', () => {
     })
 
     expect(result.provider).toBe('anthropic-compatible')
+    expect(result.auth_method).toBe('bearer')
     expect(result.models[0]).toEqual({
       id: 'claude-opus-4',
       display_name: 'Claude Opus 4',
     })
+  })
+
+  it('Anthropic compatible 模型列表不可用时用 Messages 真实请求兜底', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: 'msg_1',
+        content: [{ type: 'text', text: 'ok' }],
+      })))
+
+    const result = await probeModelEndpoint({
+      providerHint: 'anthropic-compatible',
+      baseUrl: 'https://fufu.example.com/anthropic',
+      apiKey: 'sk-ant-test-123456',
+      authMethod: 'bearer',
+      probeModel: 'mimo-v2.5-pro',
+      fetchImpl,
+    })
+
+    expect(result.provider).toBe('anthropic-compatible')
+    expect(result.auth_method).toBe('bearer')
+    expect(result.probe_source).toBe('chat-test')
+    expect(result.base_url).toBe('https://fufu.example.com/anthropic')
+    expect(result.models[0]).toEqual({
+      id: 'mimo-v2.5-pro',
+      display_name: 'mimo-v2.5-pro（测试通过）',
+    })
+    expect(fetchImpl).toHaveBeenLastCalledWith(
+      'https://fufu.example.com/anthropic/messages',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer sk-ant-test-123456',
+          'anthropic-version': '2023-06-01',
+        }),
+      }),
+    )
+  })
+
+  it('Messages 兜底在 /v1 路径成功时返回可保存的版本化 Base URL', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'msg_2' })))
+
+    const result = await probeModelEndpoint({
+      providerHint: 'anthropic-compatible',
+      baseUrl: 'https://fufu.example.com/anthropic',
+      apiKey: 'sk-ant-test-123456',
+      authMethod: 'bearer',
+      probeModel: 'mimo-v2.5-pro',
+      fetchImpl,
+    })
+
+    expect(result.base_url).toBe('https://fufu.example.com/anthropic/v1')
+    expect(fetchImpl).toHaveBeenLastCalledWith(
+      'https://fufu.example.com/anthropic/v1/messages',
+      expect.objectContaining({ method: 'POST' }),
+    )
   })
 })
