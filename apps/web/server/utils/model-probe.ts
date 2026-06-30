@@ -53,9 +53,16 @@ function endpointCandidates(baseUrl: string, path: 'models' | 'chat/completions'
   ]
   if (!normalized.endsWith('/v1')) {
     const versionedBaseUrl = `${normalized}/v1`
-    candidates.push({ baseUrl: versionedBaseUrl, url: `${versionedBaseUrl}/${path}` })
+    candidates.push({ baseUrl: normalized, url: `${versionedBaseUrl}/${path}` })
   }
   return candidates
+}
+
+function preferredCompatibleProviders(baseUrl: string): Array<Extract<Provider, 'openai-compatible' | 'anthropic-compatible'>> {
+  const normalized = normalizeBaseUrl(baseUrl).toLowerCase()
+  if (/(anthropic|claude)/.test(normalized)) return ['anthropic-compatible', 'openai-compatible']
+  if (/(openai|gpt|chatgpt)/.test(normalized)) return ['openai-compatible', 'anthropic-compatible']
+  return ['openai-compatible', 'anthropic-compatible']
 }
 
 function openAiModelUrls(baseUrl: string): string[] {
@@ -237,12 +244,17 @@ function candidateList(options: ProbeOptions): ProbeCandidate[] {
   if (options.providerHint === 'auto') {
     if (baseUrl) {
       const endpoints = endpointCandidates(baseUrl, 'models')
+      const providerOrder = preferredCompatibleProviders(baseUrl)
       if (shouldVerifyModel) {
-        addOpenAiChat('openai-compatible', endpoints)
-        addAnthropicChat('anthropic-compatible', endpoints)
+        for (const provider of providerOrder) {
+          if (provider === 'anthropic-compatible') addAnthropicChat(provider, endpoints)
+          else addOpenAiChat(provider, endpoints)
+        }
       }
-      addOpenAiModels('openai-compatible', endpoints)
-      addAnthropicModels('anthropic-compatible', endpoints)
+      for (const provider of providerOrder) {
+        if (provider === 'anthropic-compatible') addAnthropicModels(provider, endpoints)
+        else addOpenAiModels(provider, endpoints)
+      }
     } else {
       const openAiEndpoints = [{ baseUrl: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/models' }]
       const anthropicEndpoints = [{ baseUrl: 'https://api.anthropic.com/v1', url: 'https://api.anthropic.com/v1/models' }]

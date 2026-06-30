@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pickProvider, RECOMMENDED_MODELS } from '../src/index'
+import { pickProvider, providerInternals, RECOMMENDED_MODELS } from '../src/index'
 
 describe('pickProvider', () => {
   it('openai 返回带 modelId 的 LanguageModel', () => {
@@ -45,6 +45,46 @@ describe('pickProvider', () => {
       authMethod: 'bearer',
     })
     expect(model.modelId).toBe('mimo-v2.5-pro')
+  })
+
+  it('兼容端点 raw 路径不可用时会重试 /v1 路径', async () => {
+    const fetchImpl = async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      return new Response(url.endsWith('/v1/messages') ? 'ok' : 'nope', {
+        status: url.endsWith('/v1/messages') ? 200 : 404,
+      })
+    }
+    const fallbackFetch = providerInternals.createBaseUrlFallbackFetch({
+      baseUrl: 'https://anthropic-proxy.example.com/anthropic',
+      fetchImpl,
+    })
+
+    const response = await fallbackFetch('https://anthropic-proxy.example.com/anthropic/messages')
+
+    expect(response.status).toBe(200)
+  })
+
+  it('Anthropic Bearer 兼容端点不会发送多余的 x-api-key 认证头', async () => {
+    let capturedHeaders: Headers | null = null
+    const fetchImpl = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedHeaders = new Headers(init?.headers)
+      return new Response('ok')
+    }
+    const fallbackFetch = providerInternals.createBaseUrlFallbackFetch({
+      baseUrl: 'https://anthropic-proxy.example.com/anthropic',
+      fetchImpl,
+      omitHeaders: ['x-api-key'],
+    })
+
+    await fallbackFetch('https://anthropic-proxy.example.com/anthropic/messages', {
+      headers: {
+        Authorization: 'Bearer sk-ant-token',
+        'x-api-key': 'sk-ant-token',
+      },
+    })
+
+    expect(capturedHeaders?.get('Authorization')).toBe('Bearer sk-ant-token')
+    expect(capturedHeaders?.has('x-api-key')).toBe(false)
   })
 
   it('推荐型号清单覆盖四类 provider', () => {

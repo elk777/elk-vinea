@@ -74,7 +74,7 @@ describe('probeModelEndpoint', () => {
 
     const result = await probeModelEndpoint({
       providerHint: 'auto',
-      baseUrl: 'https://anthropic-proxy.example.com',
+      baseUrl: 'https://proxy.example.com',
       apiKey: 'sk-ant-test-123456',
       fetchImpl,
     })
@@ -99,7 +99,7 @@ describe('probeModelEndpoint', () => {
 
     const result = await probeModelEndpoint({
       providerHint: 'auto',
-      baseUrl: 'https://fufu.example.com/anthropic',
+      baseUrl: 'https://fufu.example.com/proxy',
       apiKey: 'sk-ant-test-123456',
       authMethod: 'bearer',
       probeModel: 'mimo-v2.5-pro',
@@ -110,11 +110,43 @@ describe('probeModelEndpoint', () => {
     expect(result.auth_method).toBe('bearer')
     expect(result.probe_source).toBe('chat-test')
     expect(fetchImpl).not.toHaveBeenCalledWith(
-      'https://fufu.example.com/anthropic/models',
+      'https://fufu.example.com/proxy/models',
       expect.anything(),
     )
     expect(fetchImpl).toHaveBeenLastCalledWith(
+      'https://fufu.example.com/proxy/messages',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('自动识别遇到 Anthropic 路径时优先验证 Anthropic Messages', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: 'msg_1',
+        content: [{ type: 'text', text: 'ok' }],
+      })))
+
+    const result = await probeModelEndpoint({
+      providerHint: 'auto',
+      baseUrl: 'https://fufu.example.com/anthropic',
+      apiKey: 'sk-ant-test-123456',
+      authMethod: 'bearer',
+      probeModel: 'mimo-v2.5-pro',
+      fetchImpl,
+    })
+
+    expect(result.provider).toBe('anthropic-compatible')
+    expect(result.base_url).toBe('https://fufu.example.com/anthropic')
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
       'https://fufu.example.com/anthropic/messages',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'https://fufu.example.com/anthropic/v1/messages',
       expect.objectContaining({ method: 'POST' }),
     )
   })
@@ -154,7 +186,7 @@ describe('probeModelEndpoint', () => {
     )
   })
 
-  it('Messages 兜底在 /v1 路径成功时返回可保存的版本化 Base URL', async () => {
+  it('Messages 兜底在 /v1 路径成功时仍返回用户填写的 Base URL', async () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(new Response('nope', { status: 404, statusText: 'Not Found' }))
@@ -169,7 +201,7 @@ describe('probeModelEndpoint', () => {
       fetchImpl,
     })
 
-    expect(result.base_url).toBe('https://fufu.example.com/anthropic/v1')
+    expect(result.base_url).toBe('https://fufu.example.com/anthropic')
     expect(fetchImpl).toHaveBeenLastCalledWith(
       'https://fufu.example.com/anthropic/v1/messages',
       expect.objectContaining({ method: 'POST' }),

@@ -134,6 +134,10 @@ function defaultAuthMethod(value: Provider): ModelAuthMethod {
   return 'bearer'
 }
 
+function normalizeBaseUrlInput(value: string): string {
+  return value.trim().replace(/\/+$/, '')
+}
+
 function labelAuthMethod(value: ModelAuthMethod, targetProvider = provider.value): string {
   if (targetProvider === 'anthropic-compatible') {
     return value === 'bearer' ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY'
@@ -263,7 +267,7 @@ async function onProbe(): Promise<void> {
     probeResult.value = result
     setProviderAndKeepModel(result.provider)
     authMethod.value = result.auth_method
-    baseUrl.value = result.base_url ?? baseUrl.value.trim()
+    baseUrl.value = normalizeBaseUrlInput(baseUrl.value)
     if (result.models[0]) model.value = result.models[0].id
     manualModel.value = false
     infoMessage.value = result.probe_source === 'chat-test'
@@ -522,7 +526,7 @@ onMounted(() => {
               v-model="baseUrl"
               size="xl"
               class="w-full"
-              placeholder="https://api.example.com/v1"
+              placeholder="https://proxy.example.com/anthropic"
             />
             <UButton
               type="button"
@@ -537,7 +541,7 @@ onMounted(() => {
             </UButton>
           </div>
           <template #hint>
-            支持官方地址和兼容 OpenAI / Anthropic 协议的中转地址。
+            填写服务商给出的请求地址；探测会兼容原始路径和 /v1 路径。
           </template>
         </UFormField>
 
